@@ -42,11 +42,19 @@ Die Gastronomie-Industrie nutzt primär ein Baukastenprinzip auf Basis von 2-Per
 - **Stufe 2 (Produktionsstandard): Virtuelle Tischkombinationen (`TableCombination`)**
   - Das System prüft bei einer 6-Personen-Gruppe automatisch, ob Tisch 3 + Tisch 4 + Tisch 5 im selben Zeitfenster zusammenhängend frei sind.
 
-#### TODO: Tischkonfiguration zur Laufzeit aktualisieren
+#### Zielkonzept: Tischverwaltung und feste Zuordnungen
 
-- Änderungen an der Tischkonfigurationsdatei ohne Serverneustart übernehmen.
-- Ungültige oder nicht lesbare Konfigurationen ausdrücklich melden und für jede Verfügbarkeitsprüfung bzw. Buchung einen konsistenten Konfigurationsstand verwenden.
-- Auswirkungen von Änderungen auf bestehende und zukünftige Reservierungen berücksichtigen.
+Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. Ziel ist eine Verwaltung über API und Datenbank, zunächst für ein Restaurant pro Installation. Die Datei kann künftig zur initialen Einrichtung dienen; danach ist die Datenbank die maßgebliche Quelle. Ob und wie ein Import erfolgt, ist noch festzulegen. Das frühere TODO zum Neuladen der Datei zur Laufzeit ist damit für die laufende Verwaltung zurückgestellt.
+
+- **`TableController`:** API-Anfragen für die Tischverwaltung entgegennehmen, Eingaben prüfen und Ergebnisse oder Fehler zurückgeben.
+- **`TableService`:** Regeln für das Anlegen, Ändern und Deaktivieren von Tischen sowie die Behandlung betroffener Reservierungen koordinieren.
+- **`TableRepository`:** Tischbestand und Status dauerhaft speichern und abrufen; die konkrete Datenbankanbindung von der Fachlogik trennen.
+- **Identität und Bestand:** Jeder physische Tisch erhält beim Anlegen eine dauerhafte interne ID sowie eine unabhängig änderbare sichtbare Bezeichnung. Kapazitäten, Form und gegebenenfalls Gemeinschaftsnutzung sind je Tisch konfigurierbar. IDs werden nicht wiederverwendet; historische Zuordnungen bleiben erhalten.
+- **Reservierungen:** Tischzuordnungen dauerhaft speichern und die Belegung für Zeiträume nachvollziehbar machen. Für bestehende Reservierungen ohne feste Zuordnung ist ein Übergangskonzept erforderlich.
+- **Buchbarkeit und Aufbau:** Buchbarkeit und physischer Aufbauzustand getrennt verwalten. Die Service-Übersicht zeigt die Zustände und anstehende Aufgaben wie Aufstellen oder Wegräumen; das Personal kann Aufgaben als erledigt markieren.
+- **Deaktivierung:** Vor einer Änderung betroffene zukünftige Reservierungen und mögliche Ersatztische anzeigen. Umplanung oder Absage erfolgt bewusst; automatische Absagen sind zunächst nicht vorgesehen. Inaktive Tische bleiben für historische Zuordnungen erhalten.
+- **Konsistenz:** Buchung, Tischzuweisung und Bestandsänderungen müssen gegen parallele Änderungen und Doppelbelegung transaktional abgesichert werden.
+- **Später:** Zeitlich geplante Bestandsänderungen und gegebenenfalls aktive Benachrichtigungen für das Service-Team.
 
 ### 1.3 Kern-Features
 

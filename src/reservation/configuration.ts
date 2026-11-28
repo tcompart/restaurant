@@ -1,4 +1,4 @@
-import Table from "./table";
+import Table, {TableDto} from "../table/table";
 import {TimeOfDay} from "./timeOfDay";
 import {Duration} from "dayjs/plugin/duration";
 import dayjs from "dayjs";
@@ -25,9 +25,8 @@ function addTables(tables: Table[], type: unknown, index: number, path: string):
         throw new Error(`Invalid table configuration ${path}: invalid tableTypes[${index}] (maximum ${MAX_TABLES} tables)`);
     }
     for (let i = 0; i < type.quantity; i++) {
-        tables.push(new Table(type.maxCapacity, type.communityTable, {
-            minCapacity: type.minCapacity, name: type.name, shape: type.shape
-        }));
+        tables.push(new TableDto(type.minCapacity, type.maxCapacity, type.name,
+            type.communityTable, type.shape, true, "UNKNOWN"));
     }
 }
 

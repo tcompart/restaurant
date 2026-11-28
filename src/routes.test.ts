@@ -2,6 +2,8 @@ import {Request, Response} from 'express';
 import {createAvailabilityRoute, createCalendarRoute, createReservationRoute} from "./routes";
 import {FakeDatabase} from "./reservation/fake-database";
 import * as services from "./reservation/service-injection";
+import {InMemoryTableRepository} from "./table/table.repository";
+import {TableDto} from "./table/table";
 
 function createResponse(): Response {
   return {
@@ -18,6 +20,9 @@ function createQueryRequest(query: Request['query']): Request {
 describe('routes', () => {
   beforeEach(() => {
     jest.spyOn(services, 'getReservationRepository').mockReturnValue(new FakeDatabase());
+    const inMemoryTableRepository = new InMemoryTableRepository();
+    jest.spyOn(services, 'getTableRepository').mockReturnValue(inMemoryTableRepository);
+    inMemoryTableRepository.upsert(new TableDto(1, 10, 'Test Table', false, 'square', true, 'SET_UP'));
   });
 
   afterEach(() => {

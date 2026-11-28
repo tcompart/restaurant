@@ -26,6 +26,9 @@ jobs:
       - name: Generate Prisma Client
         run: npx --ignore-scripts prisma generate
 
+      - name: Run BDD scenarios
+        run: npm run test:bdd
+
       - name: Start Docker Compose
         run: docker compose -f docker-compose.yml up -d
 

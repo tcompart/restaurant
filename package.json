@@ -11,6 +11,8 @@
     "build": "rimraf ./dist && ncc build src/app.ts -o ./dist",
     "test": "rm -rf coverage && npm run test:unit && npm run docker:up && npm run test:ci && npm run docker:down && npm run merge",
     "test:unit": "jest && mv coverage/coverage-final.json coverage/coverage-unit.json",
+    "test:bdd": "cucumber-js --tags 'not @planned'",
+    "test:bdd:planned": "cucumber-js --tags @planned --dry-run",
     "test:ci": "start-server-and-test start http://localhost:3000 ci",
     "docker:up": "docker compose up db --detach",
     "docker:down": "docker compose down db",
@@ -28,6 +30,7 @@
   "author": "Mark Seemann",
   "license": "ISC",
   "devDependencies": {
+    "@cucumber/cucumber": "^13.3.0",
     "@babel/preset-typescript": "^7.29.7",
     "@babel/traverse": "^7.29.10",
     "@types/express": "^5.0.6",

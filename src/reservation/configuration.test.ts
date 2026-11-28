@@ -27,7 +27,7 @@ describe("table configuration", () => {
 
         const tables = loadTables(path);
 
-        expect(tables.map(table => [table.name, table.shape, table.minCapacity, table.numberOfSeats, table.isCommunityTable]))
+        expect(tables.map(table => [table.name, table.shape, table.minCapacity, table.maxCapacity, table.isCommunityTable]))
             .toEqual([
                 ["Rundtisch", "round", 1, 8, false],
                 ["Zweiertisch", "square", 1, 2, false],

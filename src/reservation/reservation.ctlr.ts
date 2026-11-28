@@ -7,24 +7,20 @@ import {BadRequest, TooManyReservationError} from "./errorHandling";
 import {Reservation} from "./reservation";
 import {isValidDate} from "../validation/validator.date";
 import {Configuration, Default} from "./configuration";
+import {TableRepository} from "../table/table.repository";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
 
 export class ReservationController {
   private readonly _repository: ReservationRepository;
-  private readonly _maitreDeSalle: MaitreDeSalle;
   private readonly _configuration: Configuration;
+  private readonly _tableRepository: TableRepository;
 
-  constructor(db: ReservationRepository, configuration: Configuration = new Default()) {
+  constructor(db: ReservationRepository, tableRepository: TableRepository, configuration: Configuration = new Default()) {
     this._repository = db;
     this._configuration = configuration;
-    this._maitreDeSalle = new MaitreDeSalle(
-        this._configuration.opens,
-        this._configuration.lastSeating,
-        this._configuration.seatingDuration,
-        this._configuration.tables,
-    );
+    this._tableRepository = tableRepository;
   }
 
   async post(reservationDTO: ReservationDTO): Promise<Identifiable> {
@@ -42,7 +38,7 @@ export class ReservationController {
 
     const date = new Date(at);
     const reservations = await this._repository.read(date);
-    return this._maitreDeSalle.isAvailable(date, reservations, quantity);
+    return (await this.getMaitreDeSalle()).isAvailable(date, reservations, quantity);
   }
 
   async checkAvailabilityFromTo(from: string, to: string, quantity: number): Promise<Date[]> {
@@ -63,7 +59,7 @@ export class ReservationController {
         new Date(fromDate.getTime() - durationMs),
         new Date(toDate.getTime() + durationMs)
     );
-    return this._maitreDeSalle.getAvailableDates(fromDate, toDate, reservations, quantity);
+    return (await this.getMaitreDeSalle()).getAvailableDates(fromDate, toDate, reservations, quantity);
   }
 
   private validateReservation(reservationDTO: ReservationDTO): ReservationImpl {
@@ -76,7 +72,7 @@ export class ReservationController {
 
   private async applyReservation(reservation: ReservationImpl): Promise<Identifiable> {
     const reservations = await this._repository.read(reservation.at);
-    if (this._maitreDeSalle.willAccept(reservation.at, reservations, reservation)) {
+    if ((await this.getMaitreDeSalle()).willAccept(reservation.at, reservations, reservation)) {
       return this._repository.create(reservation);
     }
     throw new TooManyReservationError();
@@ -88,5 +84,15 @@ export class ReservationController {
     const min = params?.get('min') as unknown as string;
     const max = params?.get('max') as unknown as string;
     return await this._repository.read(min == null ? realMin : new Date(min), max == null ? realMax : new Date(max));
+  }
+
+  private async getMaitreDeSalle(): Promise<MaitreDeSalle> {
+    const tables = await this._tableRepository.getAll();
+    return new MaitreDeSalle(
+        this._configuration.opens,
+        this._configuration.lastSeating,
+        this._configuration.seatingDuration,
+        tables,
+    );
   }
 }

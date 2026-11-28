@@ -5,6 +5,7 @@ Development process
 
 * `npm run build`
 * `npm test`
+* `npm run test:bdd` – executable Cucumber acceptance scenarios (also run in GitHub Actions).
 * https://medium.com/rahasak/container-vulnerability-scan-with-syft-and-grype-f4ec9cd4d7f1
 
 The Docker image does not contain production credentials. Supply `DATABASE_URL`

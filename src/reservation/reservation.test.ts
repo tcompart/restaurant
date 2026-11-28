@@ -2,12 +2,13 @@ import {ReservationDTO} from "./reservation.dto";
 import {ReservationImpl} from "./reservation.impl";
 import {ReservationController} from "./reservation.ctlr";
 import {FakeDatabase} from "./fake-database";
-import {Configuration, Default} from "./configuration";
+import {Configuration} from "./configuration";
 
-import Table from "./table";
+import {DEFAULT_TABLE} from "../table/table";
 import {BadRequest} from "./errorHandling";
 import {TimeOfDay} from "./timeOfDay";
 import dayjs from "dayjs";
+import {InMemoryTableRepository} from "../table/table.repository";
 
 const someDate = new Date().toISOString();
 const someEmail = "my@email.com";
@@ -15,8 +16,19 @@ const someName = 'My Name';
 
 describe('reservation', () => {
 
+    let database: FakeDatabase;
+    let defaultTables: InMemoryTableRepository;
+
+    beforeEach(async () => {
+        database = new FakeDatabase();
+        defaultTables = new InMemoryTableRepository();
+        if (((await defaultTables.getAll()).length) === 0) {
+            await defaultTables.upsert(Object.assign(DEFAULT_TABLE, {id: "1"}));
+        }
+    });
+
     const defaultConfiguration: Configuration = {
-        tables: [new Table(8)],
+        tables: [DEFAULT_TABLE],
         opens: new TimeOfDay(8),
         lastSeating: new TimeOfDay(20, 30),
         seatingDuration: dayjs.duration({minutes: 100})
@@ -31,8 +43,7 @@ describe('reservation', () => {
         };
 
         it('returns available for a fitting party without creating a reservation', async () => {
-            const database = new FakeDatabase();
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
 
             await expect(controller.checkAvailability(tomorrowAt(12).toISOString(), 4)).resolves.toBe(true);
             expect(database).toHaveLength(0);
@@ -40,7 +51,7 @@ describe('reservation', () => {
 
         it('returns unavailable when an existing reservation occupies the table', async () => {
             const database = new FakeDatabase();
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const at = tomorrowAt(12);
             await controller.post(new ReservationDTO(at.toISOString(), someEmail, someName, 4));
 
@@ -48,8 +59,7 @@ describe('reservation', () => {
         });
 
         it('returns available when the existing reservation does not overlap', async () => {
-            const database = new FakeDatabase();
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const at = tomorrowAt(12);
             await controller.post(new ReservationDTO(at.toISOString(), someEmail, someName, 4));
 
@@ -61,23 +71,21 @@ describe('reservation', () => {
             ['a non-integer party size', tomorrowAt(12).toISOString(), 1.5],
             ['a zero party size', tomorrowAt(12).toISOString(), 0]
         ])('rejects %s', async (_description, at, quantity) => {
-            const controller = new ReservationController(new FakeDatabase(), defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
 
             await expect(controller.checkAvailability(at, quantity)).rejects.toBeInstanceOf(BadRequest);
         });
 
         it('preserves repository errors', async () => {
-            const database = new FakeDatabase();
             const failure = new Error('Database unavailable');
             jest.spyOn(database, 'read').mockRejectedValue(failure);
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
 
             await expect(controller.checkAvailability(tomorrowAt(12).toISOString(), 4)).rejects.toBe(failure);
         });
 
         it('blocks calendar slots for reservations before the range and on later days', async () => {
-            const database = new FakeDatabase();
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const first = new Date(2025, 2, 30, 11, 30);
             const second = new Date(2025, 2, 31, 12, 0);
             await database.create(new ReservationImpl(first, someEmail, someName, 8));
@@ -95,8 +103,7 @@ describe('reservation', () => {
         });
 
         it('blocks a slot when a reservation starts after the requested range', async () => {
-            const database = new FakeDatabase();
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const from = new Date(2025, 2, 31, 12, 0);
             const to = new Date(2025, 2, 31, 12, 30);
             await database.create(new ReservationImpl(to, someEmail, someName, 8));
@@ -106,10 +113,9 @@ describe('reservation', () => {
         });
 
         it('expands the repository query by the configured seating duration', async () => {
-            const database = new FakeDatabase();
             const read = jest.spyOn(database, 'read');
             const configuration = {...defaultConfiguration, seatingDuration: dayjs.duration({minutes: 45})};
-            const controller = new ReservationController(database, configuration);
+            const controller = new ReservationController(database, defaultTables, configuration);
             const from = new Date(2025, 2, 31, 12, 0);
             const to = new Date(2025, 2, 31, 13, 0);
 
@@ -122,9 +128,8 @@ describe('reservation', () => {
         });
 
         it('rejects a reversed calendar range before querying the repository', async () => {
-            const database = new FakeDatabase();
             const read = jest.spyOn(database, 'read');
-            const controller = new ReservationController(database, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const from = new Date(2025, 2, 31, 12, 0);
             const to = new Date(2025, 2, 30, 12, 0);
 
@@ -135,12 +140,11 @@ describe('reservation', () => {
     });
 
     test(' can be written to database', async () => {
-        const fakeDatabase = new FakeDatabase();
-        const reservationController = new ReservationController(fakeDatabase, defaultConfiguration);
+        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
 
         const reservationDTO = new ReservationDTO("2023-11-24 19:00", "juliad@example.net", "Julia Domna", 5);
         await reservationController.post(reservationDTO);
-        expect(fakeDatabase[0]).toMatchObject({
+        expect(database[0]).toMatchObject({
             at: new Date("2023-11-24 19:00"),
             email: "juliad@example.net",
             name: "Julia Domna",
@@ -150,8 +154,7 @@ describe('reservation', () => {
     });
 
     it(' is not allowing two many reservations at same day', async () => {
-        const fakeDatabase = new FakeDatabase();
-        const reservationController = new ReservationController(fakeDatabase, defaultConfiguration);
+        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
 
         await reservationController.post(new ReservationDTO("2023-11-12 10:00", "juliad@example.net", "Julia Domna", 5));
         const result = reservationController.post(new ReservationDTO("2023-11-12 10:00", "juliad@example.net", "Julia Domna", 5));
@@ -163,9 +166,7 @@ describe('reservation', () => {
     });
 
     it(' is should allow two reservations with less than 10 guest', async () => {
-        const fakeDatabase = new FakeDatabase();
-        //FYI Default configuration just for coverage
-        const reservationController = new ReservationController(fakeDatabase, new Default());
+        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
 
         await reservationController.post(new ReservationDTO("2023-11-12 10:00", "juliad@example.net", "Julia Domna", 4));
         await reservationController.post(new ReservationDTO("2023-11-12 19:00", "juliad@example.net", "Julia Domna", 5));
@@ -181,9 +182,10 @@ describe('reservation', () => {
     });
 
     it(' is should allow two reservations with around  10 guest on two different days', async () => {
-        const fakeDatabase = new FakeDatabase();
-        const configWith10Tables = {...defaultConfiguration, tables: [new Table(10)]};
-        const reservationController = new ReservationController(fakeDatabase, configWith10Tables);
+        defaultTables.getById("1").then(table => {
+            if (table) table.maxCapacity = 10;
+        });
+        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
 
         await reservationController.post(new ReservationDTO("2023-11-11 10:00", "juliad@example.net", "Julia Domna", 8));
         await reservationController.post(new ReservationDTO("2023-11-12 19:00", "juliad@example.net", "Julia Domna", 9));
@@ -199,7 +201,7 @@ describe('reservation', () => {
         '2023-02-31 10:00',
     ])(' requires to fail on invalid date %p', async (invalidDate) => {
         const reservationDTO = new ReservationDTO(invalidDate, someEmail, someName, 5);
-        const controller = new ReservationController(new FakeDatabase(), defaultConfiguration);
+        const controller = new ReservationController(database, defaultTables, defaultConfiguration);
         await expect(controller.post(reservationDTO)).rejects.toMatchObject({
             message: /Invalid time value/,
             name: "400"
@@ -207,7 +209,7 @@ describe('reservation', () => {
     });
 
     it('not allowed without emails', async () => {
-        const controller = new ReservationController(new FakeDatabase(), defaultConfiguration);
+        const controller = new ReservationController(database, defaultTables, defaultConfiguration);
         await expect(controller.post(new ReservationDTO('2023-03-11 19:00', '', someName, 5)))
             .rejects.toMatchObject({
                 message: /email needs to be defined./,
@@ -217,7 +219,8 @@ describe('reservation', () => {
 
     it('rejects a reservation when no tables are available', async () => {
         const configurationWithNoTables = {...defaultConfiguration, tables: []}
-        const controller = new ReservationController(new FakeDatabase(), configurationWithNoTables);
+        defaultTables.deleteAll();
+        const controller = new ReservationController(database, defaultTables, configurationWithNoTables);
         await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5)))
             .rejects.toMatchObject({
                 message: "Maître De Salle does not accept reservation",
@@ -226,10 +229,9 @@ describe('reservation', () => {
     });
 
     it('preserves repository errors instead of reporting them as bad requests', async () => {
-        const database = new FakeDatabase();
         const failure = new Error("Database unavailable");
         jest.spyOn(database, "read").mockRejectedValue(failure);
-        const controller = new ReservationController(database, defaultConfiguration);
+        const controller = new ReservationController(database, defaultTables, defaultConfiguration);
 
         await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5)))
             .rejects.toBe(failure);

@@ -4,16 +4,21 @@ import app from "./app";
 import os from "os";
 import {FakeDatabase} from "./reservation/fake-database";
 import * as services from "./reservation/service-injection";
+import {InMemoryTableRepository} from "./table/table.repository";
+import {TableDto} from "./table/table";
+import {getTableRepository} from "./reservation/service-injection";
+import TableInitializationService from "./table/table.initialization.service";
+import {configuration} from "./routes";
 
 describe('Restaurant', () => {
 
   let host = os.hostname().toLowerCase();
 
-  afterAll(done => {
-    app.server.close(() => {
-      setTimeout(done, 100)
-    })
-  })
+  beforeEach(async () => {
+    const repository = getTableRepository();
+    await new TableInitializationService(repository)
+        .initializeTables(configuration.tables);
+  });
 
   test('says Hello World', async () => {
     const result = await axios.get('http://127.0.0.1:3000');
@@ -128,7 +133,10 @@ describe('Restaurant', () => {
 
   test('a reservation is visible to subsequent availability and calendar requests', async () => {
     const database = new FakeDatabase();
+    const tableDatabase = new InMemoryTableRepository();
+    await tableDatabase.upsert(new TableDto(1, 10, 'Test Table', false, 'square', true, 'SET_UP'));
     const repository = jest.spyOn(services, 'getReservationRepository').mockReturnValue(database);
+    const tableRepository = jest.spyOn(services, 'getTableRepository').mockReturnValue(tableDatabase);
     try {
       const at = new Date();
       at.setDate(at.getDate() + 1);
@@ -154,6 +162,7 @@ describe('Restaurant', () => {
         .expect({available: []});
     } finally {
       repository.mockRestore();
+      tableRepository.mockRestore();
     }
   });
 

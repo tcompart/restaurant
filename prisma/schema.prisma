@@ -2,9 +2,9 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
   binaryTargets = ["native", "darwin"]
-  output   = "../node_modules/.prisma/client/"
+  output        = "../node_modules/.prisma/client/"
 }
 
 datasource db {
@@ -13,10 +13,42 @@ datasource db {
 }
 
 model Reservation {
-  id        String      @id @default(uuid())
-  createdAt DateTime    @default(now())
+  id        String             @id @default(uuid())
+  createdAt DateTime           @default(now())
   at        DateTime
-  name      String      @db.VarChar(255)
+  name      String             @db.VarChar(255)
   email     String
-  quantity  Int         @default(0)
+  quantity  Int                @default(0)
+  tables    ReservationTable[]
+}
+
+enum TableSetupStatus {
+  UNKNOWN
+  SET_UP
+  STORED
+  BROKEN
+  MISSING
+  ORDERED
+}
+
+model Table {
+  id             String             @id @default(uuid())
+  name           String             @db.VarChar(255)
+  shape          String             @db.VarChar(255)
+  minCapacity    Int
+  maxCapacity    Int
+  communityTable Boolean            @default(false)
+  isActive       Boolean            @default(true)
+  setupStatus    TableSetupStatus   @default(UNKNOWN)
+  reservations   ReservationTable[]
+}
+
+model ReservationTable {
+  reservationId String
+  tableId       String
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  table         Table       @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@id([reservationId, tableId])
+  @@index([tableId])
 }

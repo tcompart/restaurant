@@ -4,6 +4,8 @@ import {DatabaseReservationRepository} from "./databaseReservationRepository";
 import {ReservationDTO} from "./reservation.dto";
 import {ReservationController} from "./reservation.ctlr";
 import {TooManyReservationError} from "./errorHandling";
+import {DatabaseTableRepository} from "../table/table.repository";
+import {TableDto} from "../table/table";
 
 // simple regexp expression to test if a string is a valid UUID
 const validate = (uuid: string): boolean => {
@@ -14,17 +16,20 @@ describe('reservation', () => {
 
     describe('repository', () => {
 
+        const repository = new DatabaseReservationRepository();
+        const tableRepository = new DatabaseTableRepository();
+
         beforeEach(async () => {
-            await new DatabaseReservationRepository().deleteAll();
+            await repository.deleteAll();
+            await tableRepository.deleteAll();
+            await tableRepository.upsert(new TableDto(1, 10, "Test Table", false, "square", true, "SET_UP"));
         })
 
         test('create something unusable', async () => {
-            const repository = new DatabaseReservationRepository();
             await expect(repository.create(null as unknown as ReservationDTO)).rejects.toMatchObject({} as PrismaClientValidationError);
         });
 
         test('create and delete entry', async () => {
-           const repository = new DatabaseReservationRepository();
            const taskPromise = await repository.create(new ReservationImpl('2023-03-23 19:00', 'my@email.com', 'Franz', 2));
            expect(taskPromise).toHaveProperty("id");
            expect(taskPromise.id).not.toBeNull();
@@ -34,7 +39,6 @@ describe('reservation', () => {
        });
 
        test('create multiple and find one', async () => {
-           const repository = new DatabaseReservationRepository();
            const taskPromise = await repository.create(new ReservationImpl('2023-01-31 19:00', 'my@email.com', 'Dieter', 2))
                .then(() => repository.create(new ReservationImpl('2023-01-31 19:00', 'myself@email.com', 'Holger', 2)))
                .then(() => repository.create(new ReservationImpl('2023-01-31 16:00', 'me@email.com', 'Michael', 2)));
@@ -53,7 +57,6 @@ describe('reservation', () => {
        });
 
        test('reads inclusive bounds across days', async () => {
-           const repository = new DatabaseReservationRepository();
            const from = new Date(2025, 2, 30, 12, 0);
            const to = new Date(2025, 3, 1, 12, 0);
            for (const [at, name] of [
@@ -71,8 +74,7 @@ describe('reservation', () => {
        });
 
        test('accepts a future reservation and detects the occupied table', async () => {
-           const repository = new DatabaseReservationRepository();
-           const controller = new ReservationController(repository);
+           const controller = new ReservationController(repository, tableRepository);
            const at = new Date();
            at.setDate(at.getDate() + 2);
            at.setHours(12, 0, 0, 0);
@@ -85,7 +87,6 @@ describe('reservation', () => {
        });
 
        test('calendar accounts for reservations before the range and on later days', async () => {
-           const repository = new DatabaseReservationRepository();
            const first = new Date(2025, 2, 30, 11, 30);
            const later = new Date(2025, 2, 31, 12, 0);
            await repository.create(new ReservationImpl(first, 'guest@example.com', 'first', 10));
@@ -93,7 +94,7 @@ describe('reservation', () => {
 
            const from = new Date(2025, 2, 30, 12, 0);
            const to = new Date(2025, 2, 31, 14, 30);
-           const slots = await new ReservationController(repository)
+           const slots = await new ReservationController(repository, tableRepository)
                .checkAvailabilityFromTo(from.toISOString(), to.toISOString(), 1);
 
            expect(slots).not.toContainEqual(from);

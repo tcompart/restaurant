@@ -1,28 +1,28 @@
 import {Request, Response} from 'express';
-import {getReservationRepository} from "./reservation/service-injection";
+import {getReservationRepository, getTableRepository} from "./reservation/service-injection";
 import {BadRequest, ErrorHandling} from "./reservation/errorHandling";
 import {ReservationController} from "./reservation/reservation.ctlr";
 
 import {Default} from "./reservation/configuration";
 
-const configuration = new Default();
+export const configuration = new Default();
 
-export function getReservationController(repo = getReservationRepository()) {
-    return new ReservationController(repo, configuration);
+export function getReservationController(reservationRepo = getReservationRepository(), tableRepo = getTableRepository()) {
+    return new ReservationController(reservationRepo, tableRepo, configuration);
 }
 
 export function createReservationRoute() {
-    return (req: Request, res: Response) => {
-        const onfulfilled = () => {
+    return async (req: Request, res: Response) => {
+        try {
+            await getReservationController().post(req.body);
             res.setHeader('Content-Type', 'application/json;charset=utf-8');
             res.status(201);
             res.send(JSON.stringify({
                 "msg": "Reservation accepted."
-            }))
-        };
-        return getReservationController().post(req.body)
-            .then(onfulfilled)
-            .catch(new ErrorHandling(res).onRejected)
+            }));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
     };
 }
 

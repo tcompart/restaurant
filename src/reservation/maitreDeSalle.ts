@@ -1,7 +1,7 @@
 import {Duration} from "dayjs/plugin/duration";
 import dayjs from "dayjs";
 import {Reservation} from "./reservation";
-import Table from "./table";
+import Table from "../table/table";
 import {TimeOfDay} from "./timeOfDay";
 import {Seating} from "./seating";
 import {BadRequest, TooManyReservationError} from "./errorHandling";
@@ -79,9 +79,10 @@ export default class MaitreDeSalle {
         // find for the relevant reservations the correct tables;
         const localTables = [...tables];
         for (const relevantReservation of relevantReservations) {
-            const table = localTables.find(table => table.fits(new Seating(relevantReservation, this.seatingDuration)));
+            const seating = new Seating(relevantReservation, this.seatingDuration);
+            const table = localTables.filter(table => table.fits(seating))
+                .sort((a, b) => a.maxCapacity - b.maxCapacity)[0];
             if (table) {
-                const seating = new Seating(relevantReservation, this.seatingDuration);
                 const index = localTables.indexOf(table);
                 localTables[index] = table.reserve(seating);
             } else {

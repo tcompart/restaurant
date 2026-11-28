@@ -1,0 +1,161 @@
+import Table, {TableEntity} from "./table";
+import {PrismaClient} from ".prisma/client";
+import {TableSetupStatus} from "@prisma/client";
+
+export interface TableRepository {
+    upsert(table: Table & {id?: string}): Promise<TableEntity>;
+
+    getAll(): Promise<TableEntity[]>;
+
+    getById(id: string): Promise<TableEntity | null>;
+
+    deleteAll(): Promise<void>;
+
+    createMany(tables: Table[]): Promise<void>;
+}
+
+export class InMemoryTableRepository extends Array<TableEntity> implements TableRepository {
+    async createMany(tables: Table[]): Promise<void> {
+        console.log(`Creating ${tables.length} tables in memory`);
+        const entities = tables.map(table => new TableEntity(
+            table.minCapacity, table.maxCapacity, table.name, table.isCommunityTable,
+            table.shape, table.isActive, table.setupStatus
+        ));
+        this.push(...entities);
+    }
+
+    upsert(table: Table & {id?: string}): Promise<TableEntity> {
+        const tableEntity = new TableEntity(
+            table.minCapacity,
+            table.maxCapacity,
+            table.name,
+            table.isCommunityTable,
+            table.shape,
+            table.isActive,
+            table.setupStatus
+        );
+        if (table.id) {
+            tableEntity.id = table.id;
+        }
+        this.push(tableEntity);
+        return Promise.resolve(tableEntity);
+    }
+
+    getAll(): Promise<TableEntity[]> {
+        return Promise.resolve(this);
+    }
+
+    getById(id: string): Promise<TableEntity | null> {
+        const table = this.find(t => t.id === id);
+        return Promise.resolve(table || null);
+    }
+
+    deleteAll(): Promise<void> {
+        this.length = 0;
+        return Promise.resolve();
+    }
+}
+
+function isPrismaSetupStatus(value: unknown): value is TableSetupStatus {
+    return typeof value === "string" &&
+        Object.values(TableSetupStatus).includes(value as TableSetupStatus);
+}
+
+function tableData(table: Table) {
+    if (!isPrismaSetupStatus(table.setupStatus)) {
+        throw new Error(`Unsupported table setup status: ${table.setupStatus}`);
+    }
+
+    return {
+        name: table.name,
+        shape: table.shape,
+        minCapacity: table.minCapacity,
+        maxCapacity: table.maxCapacity,
+        communityTable: table.isCommunityTable,
+        isActive: table.isActive,
+        setupStatus: table.setupStatus
+    };
+}
+
+export class DatabaseTableRepository implements TableRepository {
+
+    constructor(private readonly prisma = new PrismaClient()) {}
+
+    async disconnect(): Promise<void> {
+        await this.prisma.$disconnect();
+    }
+
+    async createMany(tables: Table[]): Promise<void> {
+        if (tables.length === 0) {
+            return;
+        }
+        if ((await this.getAll()).length > 0) {
+            return;
+        }
+        console.log(`Creating ${tables.length} tables in database`);
+        await this.prisma.table.createMany({data: tables.map(tableData)});
+    }
+
+    async upsert(table: Table & { id?: string }): Promise<TableEntity> {
+        const id = table.id ?? crypto.randomUUID();
+
+        const data = tableData(table);
+
+        const saved = await this.prisma.table.upsert({
+            where: {id},
+            update: data,
+            create: {id, ...data}
+        });
+
+        const entity = new TableEntity(
+            saved.minCapacity,
+            saved.maxCapacity,
+            saved.name,
+            saved.communityTable,
+            saved.shape,
+            saved.isActive,
+            saved.setupStatus
+        );
+        entity.id = saved.id;
+        return entity;
+    }
+
+    async getAll(): Promise<TableEntity[]> {
+        const tables = await this.prisma.table.findMany();
+        return tables.map(t => {
+            const entity = new TableEntity(
+                t.minCapacity,
+                t.maxCapacity,
+                t.name,
+                t.communityTable,
+                t.shape,
+                t.isActive,
+                t.setupStatus
+            );
+            entity.id = t.id;
+            return entity;
+        });
+    }
+
+    async getById(id: string): Promise<TableEntity | null> {
+        const table = await this.prisma.table.findUnique({ where: { id } });
+        if (!table) {
+            return null;
+        }
+        const entity = new TableEntity(
+            table.minCapacity,
+            table.maxCapacity,
+            table.name,
+            table.communityTable,
+            table.shape,
+            table.isActive,
+            table.setupStatus
+        );
+        entity.id = table.id;
+        return entity;
+    }
+
+    async deleteAll() {
+        await this.prisma.table.deleteMany();
+    }
+}
