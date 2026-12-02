@@ -43,6 +43,17 @@ export class TooManyReservationError extends BaseError {
     name: string;
 }
 
+export class TableNotAvailableError extends BaseError {
+    constructor(message: string) {
+        super(message);
+        this.message = message;
+        this.name = "409";
+    }
+
+    message: string;
+    name: string;
+}
+
 export class ErrorHandling {
     private readonly _resp: Response;
 

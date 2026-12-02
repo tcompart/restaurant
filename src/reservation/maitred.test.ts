@@ -4,6 +4,7 @@ import {ReservationDTO} from "./reservation.dto";
 import {TableDto} from "../table/table";
 import {TimeOfDay} from "./timeOfDay";
 import {BadRequest, TooManyReservationError} from "./errorHandling";
+import {Seating} from "./seating";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -185,6 +186,43 @@ describe('Maître de Salle', () => {
             expect(availableDates).toContainEqual(new Date(2025,0,2, 9, 30, 0, 0));
             expect(availableDates).toContainEqual(new Date(2025,0,2, 10, 0, 0, 0));
             expect(availableDates).toContainEqual(new Date(2025,0,2, 10, 30, 0, 0));
+        });
+    });
+
+    describe('allocate with community table', () => {
+
+        const tables = [createTable(4, true)];
+        const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+
+        test('returns a fitting community table for an overlapping reservation', () => {
+            const existingReservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 2);
+            const newSeating = new Seating(existingReservation, dayjs.duration({minutes: 90}));
+
+            const allocated = maitreDeSalle.allocate([existingReservation], tables);
+            const allocatedTable = allocated.pop();
+
+            if (!allocatedTable) throw new Error("No table allocated");
+            expect(allocatedTable.isCommunityTable).toBe(true);
+            expect(allocatedTable.fits(newSeating)).toBe(true);
+        });
+    });
+
+    describe('allocate with standard table', () => {
+
+        const tables = [createTable(4, false)];
+        const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+
+        test('consumes the only standard table when seating an overlapping reservation', () => {
+            const existingReservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 2);
+
+            const allocated = maitreDeSalle.allocate([existingReservation], tables);
+
+            expect(allocated).toHaveLength(0);
+        });
+
+        test('throws TooManyReservationError when no table can fit an existing reservation', () => {
+            const oversizedReservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 10);
+            expect(() => maitreDeSalle.allocate([oversizedReservation], tables)).toThrow(TooManyReservationError);
         });
     });
 });

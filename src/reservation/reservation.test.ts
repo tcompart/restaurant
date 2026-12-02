@@ -4,7 +4,7 @@ import {ReservationController} from "./reservation.ctlr";
 import {FakeDatabase} from "./fake-database";
 import {Configuration} from "./configuration";
 
-import {DEFAULT_TABLE} from "../table/table";
+import {createDefaultTable} from "../table/table";
 import {BadRequest} from "./errorHandling";
 import {TimeOfDay} from "./timeOfDay";
 import dayjs from "dayjs";
@@ -23,12 +23,12 @@ describe('reservation', () => {
         database = new FakeDatabase();
         defaultTables = new InMemoryTableRepository();
         if (((await defaultTables.getAll()).length) === 0) {
-            await defaultTables.upsert(Object.assign(DEFAULT_TABLE, {id: "1"}));
+            await defaultTables.upsert(createDefaultTable("1"));
         }
     });
 
     const defaultConfiguration: Configuration = {
-        tables: [DEFAULT_TABLE],
+        tables: [createDefaultTable()],
         opens: new TimeOfDay(8),
         lastSeating: new TimeOfDay(20, 30),
         seatingDuration: dayjs.duration({minutes: 100})
@@ -219,7 +219,7 @@ describe('reservation', () => {
 
     it('rejects a reservation when no tables are available', async () => {
         const configurationWithNoTables = {...defaultConfiguration, tables: []}
-        defaultTables.deleteAll();
+        await defaultTables.deleteAll();
         const controller = new ReservationController(database, defaultTables, configurationWithNoTables);
         await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5)))
             .rejects.toMatchObject({

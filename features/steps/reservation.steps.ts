@@ -8,7 +8,9 @@ import {ReservationDTO} from "../../src/reservation/reservation.dto";
 import {TooManyReservationError} from "../../src/reservation/errorHandling";
 import {TimeOfDay} from "../../src/reservation/timeOfDay";
 import Table, {TableDto} from "../../src/table/table";
-import {InMemoryTableRepository} from "../../src/table/table.repository";
+import {DatabaseReservationRepository} from "../../src/reservation/databaseReservationRepository";
+import {PrismaClient} from "@prisma/client";
+import {DatabaseTableRepository, InMemoryTableRepository} from "../../src/table/table.repository";
 
 dayjs.extend(duration);
 
@@ -18,6 +20,15 @@ interface ReservationScenario {
     error?: TooManyReservationError;
     accepted: boolean;
     slots?: Date[];
+    concurrentAccepted?: number;
+    db?: {
+        repository: DatabaseReservationRepository;
+        tableRepository: DatabaseTableRepository;
+        controller: ReservationController;
+        prisma: PrismaClient;
+        acceptedReservationIds: string[];
+        lastError?: unknown;
+    };
 }
 
 const scenarios = new WeakMap<World, ReservationScenario>();
@@ -124,4 +135,120 @@ Then("the calendar does not contain the time {int}:{int}", function (this: World
     const slots = state(this).slots;
     assert.ok(slots, "The calendar must be requested first");
     assert.ok(!slots.some(slot => slot.getTime() === atTime(hours, minutes).getTime()));
+});
+
+Given("an empty reservation database", async function (this: World) {
+    const repository = new DatabaseReservationRepository();
+    const tableRepository = new DatabaseTableRepository();
+    const controller = new ReservationController(repository, tableRepository);
+    const prisma = new PrismaClient();
+
+    await repository.deleteAll();
+    await tableRepository.deleteAll();
+
+    scenarios.set(this, {
+        repository: new FakeDatabase(),
+        controller: new ReservationController(new FakeDatabase(), new InMemoryTableRepository(), {
+            tables: [],
+            opens: new TimeOfDay(8),
+            lastSeating: new TimeOfDay(20, 30),
+            seatingDuration: dayjs.duration({minutes: 100})
+        }),
+        accepted: false,
+        db: {
+            repository,
+            tableRepository,
+            controller,
+            prisma,
+            acceptedReservationIds: [],
+        }
+    });
+});
+
+Given("the database contains a regular table for {int} people", async function (this: World, capacity: number) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+    await scenario.db.tableRepository.upsert(new TableDto(1, capacity, "DB Regular", false, "square", true, "SET_UP"));
+});
+
+Given("the database contains a communal table for {int} people", async function (this: World, capacity: number) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+    await scenario.db.tableRepository.upsert(new TableDto(1, capacity, "DB Communal", true, "round", true, "SET_UP"));
+});
+
+When(/^a reservation named "([^"]+)" for (\d+) guests? at (\d+):(\d+) is requested through the database$/,
+    async function (this: World, name: string, quantityRaw: string, hoursRaw: string, minutesRaw: string) {
+        const scenario = state(this);
+        assert.ok(scenario.db, "Database scenario state must be initialized first");
+
+        const quantity = Number(quantityRaw);
+        const hours = Number(hoursRaw);
+        const minutes = Number(minutesRaw);
+        const at = atTime(hours, minutes);
+        try {
+            const saved = await scenario.db.controller.post(
+                new ReservationDTO(at.toISOString(), `${name.toLowerCase()}@example.com`, name, quantity)
+            );
+            scenario.db.acceptedReservationIds.push(saved.id);
+            scenario.db.lastError = undefined;
+        } catch (error) {
+            scenario.db.lastError = error;
+        }
+    });
+
+Then("the database reservation is accepted", function (this: World) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+    assert.equal(scenario.db.lastError, undefined);
+});
+
+Then("the database reservation is rejected because there are no seats available", function (this: World) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+    assert.ok(scenario.db.lastError instanceof TooManyReservationError);
+});
+
+Then("the database contains {int} saved reservation", async function (this: World, count: number) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+    const reservations = await scenario.db.repository.read(new Date(2030, 0, 15, 0, 0), new Date(2030, 0, 15, 23, 59, 59, 999));
+    assert.equal(reservations.length, count);
+});
+
+Then("the database contains {int} saved reservations", async function (this: World, count: number) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+    const reservations = await scenario.db.repository.read(new Date(2030, 0, 15, 0, 0), new Date(2030, 0, 15, 23, 59, 59, 999));
+    assert.equal(reservations.length, count);
+});
+
+Then("all accepted reservations are assigned to the same table in the database", async function (this: World) {
+    const scenario = state(this);
+    assert.ok(scenario.db, "Database scenario state must be initialized first");
+
+    const assignments = await scenario.db.prisma.reservationTable.findMany({
+        where: {reservationId: {in: scenario.db.acceptedReservationIds}},
+        select: {reservationId: true, tableId: true}
+    });
+
+    assert.equal(assignments.length, scenario.db.acceptedReservationIds.length);
+    const distinctTableIds = new Set(assignments.map(assignment => assignment.tableId));
+    assert.equal(distinctTableIds.size, 1);
+});
+
+When("two groups reserve the table at {int}:{int} at the same time", async function (this: World, hours: number, minutes: number) {
+    const scenario = state(this);
+    const at = atTime(hours, minutes).toISOString();
+
+    const [first, second] = await Promise.allSettled([
+        scenario.controller.post(new ReservationDTO(at, "group1@example.com", "Group 1", 4)),
+        scenario.controller.post(new ReservationDTO(at, "group2@example.com", "Group 2", 4)),
+    ]);
+
+    scenario.concurrentAccepted = [first, second].filter(result => result.status === "fulfilled").length;
+});
+
+Then("exactly one reservation is accepted", function (this: World) {
+    assert.equal(state(this).concurrentAccepted, 1);
 });

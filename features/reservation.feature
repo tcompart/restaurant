@@ -46,7 +46,30 @@ Feature: Reservations and available seats
     And the calendar does not contain the time 13:30
     And the calendar does not contain the time 14:30
 
-  @planned
+  @database
+  Scenario: A reservation is assigned to a regular table in the database
+    Given an empty reservation database
+    And the database contains a regular table for 4 people
+    When a reservation named "First" for 2 guests at 12:00 is requested through the database
+    Then the database reservation is accepted
+    When a reservation named "Second" for 1 guest at 12:30 is requested through the database
+    Then the database reservation is rejected because there are no seats available
+    And the database contains 1 saved reservation
+    And all accepted reservations are assigned to the same table in the database
+
+  @database
+  Scenario: Overlapping reservations are assigned to the same communal table in the database
+    Given an empty reservation database
+    And the database contains a communal table for 4 people
+    When a reservation named "First" for 2 guests at 12:00 is requested through the database
+    Then the database reservation is accepted
+    When a reservation named "Second" for 2 guests at 12:30 is requested through the database
+    Then the database reservation is accepted
+    When a reservation named "Third" for 1 guest at 12:30 is requested through the database
+    Then the database reservation is rejected because there are no seats available
+    And the database contains 2 saved reservations
+    And all accepted reservations are assigned to the same table in the database
+
   Scenario: Concurrent reservations prevent double booking
     Given there is a regular table for 4 people
     When two groups reserve the table at 12:00 at the same time

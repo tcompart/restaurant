@@ -1,4 +1,5 @@
 import {Seating} from "../reservation/seating";
+import {Reservation} from "@prisma/client";
 
 
 export type TableSetupStatus = "UNKNOWN" | "SET_UP" | "STORED" | "BROKEN" | "MISSING" | "ORDERED";
@@ -14,7 +15,7 @@ export type TableSetupStatus = "UNKNOWN" | "SET_UP" | "STORED" | "BROKEN" | "MIS
  */
 export default interface Table {
     fits(seating: Seating): boolean;
-    reserve(seating: Seating): Table;
+    id: string;
     minCapacity: number;
     maxCapacity: number;
     name: string;
@@ -22,21 +23,6 @@ export default interface Table {
     isCommunityTable: boolean;
     isActive: boolean;
     setupStatus: TableSetupStatus;
-}
-
-function reserveTable(table: Table, seating: Seating): Table {
-    if (!table.fits(seating)) {
-        throw new Error("Table cannot fit the seating.");
-    }
-    return new TableDto(
-        table.minCapacity,
-        table.isCommunityTable ? table.maxCapacity - seating.quantity : 0,
-        table.name,
-        table.isCommunityTable,
-        table.shape,
-        table.isActive,
-        table.setupStatus
-    );
 }
 
 export class TableEntity implements Table {
@@ -63,22 +49,21 @@ export class TableEntity implements Table {
     fits(seating: Seating): boolean {
         return this.minCapacity <= seating.quantity && this.maxCapacity >= seating.quantity;
     }
-
-    reserve(seating: Seating): Table {
-        return reserveTable(this, seating);
-    }
 }
 
 export class TableDto implements Table {
+    private readonly _id: string;
     private readonly _minCapacity: number;
-    private _maxCapacity: number;
+    private readonly _maxCapacity: number;
     private readonly _name: string;
     private readonly _shape: string;
     private readonly _communityTable: boolean;
     private readonly _isActive: boolean;
     private readonly _setupStatus: TableSetupStatus;
+    private readonly _reservations: Reservation[];
 
-    constructor(minCapacity?: number, maxCapacity?: number, name?: string, communityTable?: boolean, shape?: string, isActive?: boolean, setupStatus?: TableSetupStatus) {
+    constructor(minCapacity?: number, maxCapacity?: number, name?: string, communityTable?: boolean, shape?: string, isActive?: boolean, setupStatus?: TableSetupStatus, id?: string, reservations?: Reservation[]) {
+        this._id = id ?? crypto.randomUUID();
         this._minCapacity = minCapacity ?? 1;
         this._maxCapacity = maxCapacity ?? this._minCapacity;
         this._name = name ?? "Standard";
@@ -86,10 +71,15 @@ export class TableDto implements Table {
         this._communityTable = communityTable ?? false;
         this._isActive = isActive ?? true;
         this._setupStatus = setupStatus ?? "UNKNOWN";
+        this._reservations = reservations ?? [];
     }
 
     fits(seating: Seating): boolean {
         return this._minCapacity <= seating.quantity && this._maxCapacity >= seating.quantity;
+    }
+
+    get id(): string {
+        return this._id;
     }
 
     get maxCapacity(): number {
@@ -119,14 +109,22 @@ export class TableDto implements Table {
     get setupStatus(): TableSetupStatus {
         return this._setupStatus;
     }
-
-    reserve(seating: Seating): Table {
-        return reserveTable(this, seating);
-    }
-
-    setMaxCapacity(number: number) {
-        this._maxCapacity = number;
-    }
 }
 
-export const DEFAULT_TABLE = new TableDto(1, 8, "Standard", false, "unspecified", true, "UNKNOWN");
+export function createDefaultTable(id?: string): TableDto {
+    return new TableDto(1, 8, "Standard", false, "unspecified", true, "UNKNOWN", id);
+}
+
+export function toEntity(table: Table): TableEntity {
+    const entity = new TableEntity(
+        table.minCapacity,
+        table.maxCapacity,
+        table.name,
+        table.isCommunityTable,
+        table.shape,
+        table.isActive,
+        table.setupStatus
+    );
+    entity.id = table.id;
+    return entity;
+}

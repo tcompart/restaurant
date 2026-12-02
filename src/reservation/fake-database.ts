@@ -2,10 +2,12 @@ import {Identifiable, ReservationImpl} from "./reservation.impl";
 import {Reservation} from "./reservation";
 import {ReservationRepository} from "./reservationRepository";
 import {BadRequest} from "./errorHandling";
+import * as crypto from "node:crypto";
+import {ReservationDTO} from "./reservation.dto";
 
 export class FakeDatabase extends Array<ReservationImpl> implements ReservationRepository {
   create(reservation: Reservation): Promise<Identifiable> {
-    const reservationImpl = new ReservationImpl(String(reservation.at), reservation.email, reservation.name, reservation.quantity);
+    const reservationImpl = new ReservationImpl(String(reservation.at), reservation.email, reservation.name, reservation.quantity, reservation.tables ?? null);
     reservationImpl.id = crypto.randomUUID();
     this.push(reservationImpl);
     return Promise.resolve(reservationImpl);
@@ -32,6 +34,16 @@ export class FakeDatabase extends Array<ReservationImpl> implements ReservationR
 
   delete(id: string): Promise<Identifiable | null> {
     return Promise.resolve(this.removeElementWithId(id));
+  }
+
+  reserveAtomically(tableId: string, at: Date, decide: (existing: Reservation[]) => (Reservation | null)): Promise<boolean> {
+    const existing = this.filter(
+        r => r.tables && r.tables.some(t => t.tableId === tableId) && r.at.getTime() === at.getTime()
+    ).map(r => new ReservationDTO(r.at.toISOString(), r.email, r.name, r.quantity, r.tables));
+    const reservation = decide(existing);
+    if (!reservation) return Promise.resolve(false);
+    this.push(new ReservationImpl(reservation.at, reservation.email, reservation.name, reservation.quantity, [{tableId}]));
+    return Promise.resolve(true);
   }
 
 }

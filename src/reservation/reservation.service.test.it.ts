@@ -6,6 +6,7 @@ import {ReservationController} from "./reservation.ctlr";
 import {TooManyReservationError} from "./errorHandling";
 import {DatabaseTableRepository} from "../table/table.repository";
 import {TableDto} from "../table/table";
+import {PrismaClient} from "@prisma/client";
 
 // simple regexp expression to test if a string is a valid UUID
 const validate = (uuid: string): boolean => {
@@ -18,12 +19,18 @@ describe('reservation', () => {
 
         const repository = new DatabaseReservationRepository();
         const tableRepository = new DatabaseTableRepository();
+        const prisma = new PrismaClient();
 
         beforeEach(async () => {
             await repository.deleteAll();
             await tableRepository.deleteAll();
             await tableRepository.upsert(new TableDto(1, 10, "Test Table", false, "square", true, "SET_UP"));
         })
+
+        afterAll(async () => {
+            await prisma.$disconnect();
+            await tableRepository.disconnect();
+        });
 
         test('create something unusable', async () => {
             await expect(repository.create(null as unknown as ReservationDTO)).rejects.toMatchObject({} as PrismaClientValidationError);
@@ -84,6 +91,58 @@ describe('reservation', () => {
            await expect(controller.post(reservation)).resolves.toHaveProperty('id');
            await expect(controller.checkAvailability(at.toISOString(), 1)).resolves.toBe(false);
            await expect(controller.post(reservation)).rejects.toBeInstanceOf(TooManyReservationError);
+       });
+
+       test('persists the table assignment and blocks a regular table for overlapping reservations', async () => {
+           const controller = new ReservationController(repository, tableRepository);
+           const [table] = await tableRepository.getAll();
+           const at = new Date(2030, 0, 15, 12, 0);
+           const overlap = new Date(2030, 0, 15, 12, 30);
+
+           const saved = await controller.post(new ReservationDTO(at.toISOString(), 'guest@example.com', 'Guest', 2));
+           expect(saved.id).toEqual(expect.any(String));
+           await expect(controller.checkAvailability(overlap.toISOString(), 1)).resolves.toBe(false);
+           await expect(controller.post(new ReservationDTO(overlap.toISOString(), 'other@example.com', 'Other', 1)))
+               .rejects.toBeInstanceOf(TooManyReservationError);
+
+           const assignments = await prisma.reservationTable.findMany({
+               where: {tableId: table.id},
+               select: {reservationId: true, tableId: true, reservation: {select: {quantity: true}}}
+           });
+           expect(assignments).toEqual([
+               {reservationId: saved.id, tableId: table.id, reservation: {quantity: 2}}
+           ]);
+       });
+
+       test('persists overlapping reservations on a communal table until its capacity is full', async () => {
+           await tableRepository.deleteAll();
+           const table = await tableRepository.upsert(new TableDto(1, 4, "Communal", true, "round", true, "SET_UP"));
+
+           // table exists and is available for the first reservation
+           const controller = new ReservationController(repository, tableRepository);
+
+           const firstAt = new Date(2030, 0, 15, 12, 0);
+           const first = await controller.post(new ReservationDTO(firstAt.toISOString(), 'first@example.com', 'First', 2));
+           expect(first.id).toEqual(expect.any(String));
+
+           const secondAt = new Date(2030, 0, 15, 12, 30);
+           await expect(controller.checkAvailability(secondAt.toISOString(), 2)).resolves.toBe(true);
+           const second = await controller.post(new ReservationDTO(secondAt.toISOString(), 'second@example.com', 'Second', 2));
+           expect(second.id).toEqual(expect.any(String));
+
+           await expect(controller.checkAvailability(secondAt.toISOString(), 1)).resolves.toBe(false);
+           await expect(controller.post(new ReservationDTO(secondAt.toISOString(), 'third@example.com', 'Third', 1)))
+               .rejects.toBeInstanceOf(TooManyReservationError);
+
+           const assignments = await prisma.reservationTable.findMany({
+               where: {tableId: table.id},
+               select: {reservationId: true, tableId: true, reservation: {select: {quantity: true}}}
+           });
+           expect(assignments).toHaveLength(2);
+           expect(assignments).toEqual(expect.arrayContaining([
+               {reservationId: first.id, tableId: table.id, reservation: {quantity: 2}},
+               {reservationId: second.id, tableId: table.id, reservation: {quantity: 2}}
+           ]));
        });
 
        test('calendar accounts for reservations before the range and on later days', async () => {
