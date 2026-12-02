@@ -12,7 +12,7 @@ describe("table", () => {
     const defaultSeating: Seating = new Seating(defaultReservation, dayjs.duration({minutes: 90}));
 
     const createTable = (seats: number, isCommunity: boolean = false): Table => {
-        return new TableDto(1, seats, "Standard", isCommunity, "unspecified", true, "UNKNOWN", "1");
+        return new TableDto({minCapacity: 1, maxCapacity: seats, name: "Standard", communityTable: isCommunity, shape: "unspecified", isActive: true, setupStatus: "UNKNOWN", id: "1"});
     }
 
     test("creates a table with its configured seat count", () => {

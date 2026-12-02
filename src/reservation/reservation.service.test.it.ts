@@ -24,7 +24,7 @@ describe('reservation', () => {
         beforeEach(async () => {
             await repository.deleteAll();
             await tableRepository.deleteAll();
-            await tableRepository.upsert(new TableDto(1, 10, "Test Table", false, "square", true, "SET_UP"));
+            await tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
         })
 
         afterAll(async () => {
@@ -116,7 +116,7 @@ describe('reservation', () => {
 
        test('persists overlapping reservations on a communal table until its capacity is full', async () => {
            await tableRepository.deleteAll();
-           const table = await tableRepository.upsert(new TableDto(1, 4, "Communal", true, "round", true, "SET_UP"));
+           const table = await tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));
 
            // table exists and is available for the first reservation
            const controller = new ReservationController(repository, tableRepository);

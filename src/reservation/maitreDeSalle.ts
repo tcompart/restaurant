@@ -64,15 +64,21 @@ export default class MaitreDeSalle {
                 throw new TooManyReservationError();
             }
 
-            // Standard tables are exclusive and must be removed once occupied.
-            if (!table.isCommunityTable) {
-                const index = remainingTables.findIndex(candidate => candidate.id === table.id);
-                if (index >= 0) {
-                    remainingTables.splice(index, 1);
-                }
-            }
+            this.reserveTable(table, remainingTables);
         }
         return remainingTables;
+    }
+
+    private reserveTable(table: Table, remainingTables: Table[]): void {
+        // Standard tables are exclusive and must be removed once occupied.
+        if (table.isCommunityTable) {
+            return;
+        }
+
+        const index = remainingTables.findIndex(candidate => candidate.id === table.id);
+        if (index >= 0) {
+            remainingTables.splice(index, 1);
+        }
     }
 
     findAvailableTables(candidateAt: Date | string, quantity: number, existingReservations: Reservation[], tables: Table[] = this.tables): Table[] {

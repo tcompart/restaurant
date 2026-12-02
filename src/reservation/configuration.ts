@@ -25,8 +25,15 @@ function addTables(tables: Table[], type: unknown, index: number, path: string):
         throw new Error(`Invalid table configuration ${path}: invalid tableTypes[${index}] (maximum ${MAX_TABLES} tables)`);
     }
     for (let i = 0; i < type.quantity; i++) {
-        tables.push(new TableDto(type.minCapacity, type.maxCapacity, type.name,
-            type.communityTable, type.shape, true, "UNKNOWN"));
+        tables.push(new TableDto({
+            minCapacity: type.minCapacity,
+            maxCapacity: type.maxCapacity,
+            name: type.name,
+            communityTable: type.communityTable,
+            shape: type.shape,
+            isActive: true,
+            setupStatus: "UNKNOWN"
+        }));
     }
 }
 

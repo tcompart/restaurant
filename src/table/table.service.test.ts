@@ -30,7 +30,7 @@ describe("TableService", () => {
     });
 
     test("saves a valid table and returns the repository result", async () => {
-        const input = new TableDto(2, 4, "Fenster", false, "square", true, "UNKNOWN");
+        const input = new TableDto({minCapacity: 2, maxCapacity: 4, name: "Fenster", communityTable: false, shape: "square", isActive: true, setupStatus: "UNKNOWN"});
         const saved = new TableEntity(2, 4, "Fenster", false, "square", true, "UNKNOWN");
         repository.upsert.mockResolvedValue(saved);
 
@@ -40,11 +40,11 @@ describe("TableService", () => {
     });
 
     test.each([
-        ["empty name", new TableDto(1, 4, ""), "Table name is required"],
-        ["whitespace name", new TableDto(1, 4, "   "), "Table name is required"],
-        ["zero minimum", new TableDto(0, 4, "Tisch"), "Table must have at least one seat"],
-        ["negative minimum", new TableDto(-1, 4, "Tisch"), "Table must have at least one seat"],
-        ["maximum below minimum", new TableDto(4, 2, "Tisch"), "Table max capacity cannot be less than min capacity"]
+        ["empty name", new TableDto({minCapacity: 1, maxCapacity: 4, name: ""}), "Table name is required"],
+        ["whitespace name", new TableDto({minCapacity: 1, maxCapacity: 4, name: "   "}), "Table name is required"],
+        ["zero minimum", new TableDto({minCapacity: 0, maxCapacity: 4, name: "Tisch"}), "Table must have at least one seat"],
+        ["negative minimum", new TableDto({minCapacity: -1, maxCapacity: 4, name: "Tisch"}), "Table must have at least one seat"],
+        ["maximum below minimum", new TableDto({minCapacity: 4, maxCapacity: 2, name: "Tisch"}), "Table max capacity cannot be less than min capacity"]
     ])("rejects %s without writing", async (_description, table, message) => {
         await expect(service.saveTable(table)).rejects.toThrow(message);
         expect(repository.upsert).not.toHaveBeenCalled();
@@ -62,7 +62,7 @@ describe("TableService", () => {
         const failure = new Error("Database unavailable");
         repository.upsert.mockRejectedValue(failure);
 
-        await expect(service.saveTable(new TableDto(1, 2, "Tisch"))).rejects.toBe(failure);
+        await expect(service.saveTable(new TableDto({minCapacity: 1, maxCapacity: 2, name: "Tisch"}))).rejects.toBe(failure);
     });
 
     test("propagates errors when loading tables", async () => {

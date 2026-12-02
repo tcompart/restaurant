@@ -22,7 +22,7 @@ describe('routes', () => {
     jest.spyOn(services, 'getReservationRepository').mockReturnValue(new FakeDatabase());
     const inMemoryTableRepository = new InMemoryTableRepository();
     jest.spyOn(services, 'getTableRepository').mockReturnValue(inMemoryTableRepository);
-    inMemoryTableRepository.upsert(new TableDto(1, 10, 'Test Table', false, 'square', true, 'SET_UP'));
+    inMemoryTableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: 'Test Table', communityTable: false, shape: 'square', isActive: true, setupStatus: 'SET_UP'}));
   });
 
   afterEach(() => {

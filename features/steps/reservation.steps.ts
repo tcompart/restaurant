@@ -61,7 +61,7 @@ async function configure(world: World, tables: Table[]): Promise<void> {
 }
 
 function table(capacity: number, community: boolean): TableDto {
-    return new TableDto(1, capacity, "Table", community, "round", true, "UNKNOWN");
+    return new TableDto({minCapacity: 1, maxCapacity: capacity, name: "Table", communityTable: community, shape: "round", isActive: true, setupStatus: "UNKNOWN"});
 }
 
 Given("there is a regular table for {int} people", function (this: World, capacity: number) {
@@ -168,13 +168,13 @@ Given("an empty reservation database", async function (this: World) {
 Given("the database contains a regular table for {int} people", async function (this: World, capacity: number) {
     const scenario = state(this);
     assert.ok(scenario.db, "Database scenario state must be initialized first");
-    await scenario.db.tableRepository.upsert(new TableDto(1, capacity, "DB Regular", false, "square", true, "SET_UP"));
+    await scenario.db.tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: capacity, name: "DB Regular", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
 });
 
 Given("the database contains a communal table for {int} people", async function (this: World, capacity: number) {
     const scenario = state(this);
     assert.ok(scenario.db, "Database scenario state must be initialized first");
-    await scenario.db.tableRepository.upsert(new TableDto(1, capacity, "DB Communal", true, "round", true, "SET_UP"));
+    await scenario.db.tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: capacity, name: "DB Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));
 });
 
 When(/^a reservation named "([^"]+)" for (\d+) guests? at (\d+):(\d+) is requested through the database$/,

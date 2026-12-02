@@ -7,8 +7,8 @@ describe("table inventory initialization", () => {
         const repository = new InMemoryTableRepository();
         const service = new TableInitializationService(repository);
         const tables = [
-            new TableDto(2, 4, "Fenster", false, "square", true, "SET_UP"),
-            new TableDto(1, 8, "Rund", true, "round", false, "STORED")
+            new TableDto({minCapacity: 2, maxCapacity: 4, name: "Fenster", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}),
+            new TableDto({minCapacity: 1, maxCapacity: 8, name: "Rund", communityTable: true, shape: "round", isActive: false, setupStatus: "STORED"})
         ];
 
         await service.initializeTables(tables);
@@ -25,8 +25,8 @@ describe("table inventory initialization", () => {
 
     test("does not replace an existing inventory", async () => {
         const repository = new InMemoryTableRepository();
-        await repository.upsert(new TableDto(1, 2, "Bestand"));
-        await new TableInitializationService(repository).initializeTables([new TableDto(1, 4, "Import")]);
+        await repository.upsert(new TableDto({minCapacity: 1, maxCapacity: 2, name: "Bestand"}));
+        await new TableInitializationService(repository).initializeTables([new TableDto({minCapacity: 1, maxCapacity: 4, name: "Import"})]);
 
         expect(await repository.getAll()).toMatchObject([{name: "Bestand"}]);
     });
@@ -43,8 +43,8 @@ describe("table inventory initialization", () => {
         const service = new TableInitializationService(repository);
         const failure = new Error("Database unavailable");
         jest.spyOn(repository, "getAll").mockRejectedValueOnce(failure);
-        await expect(service.initializeTables([new TableDto()])).rejects.toBe(failure);
+        await expect(service.initializeTables([new TableDto({})])).rejects.toBe(failure);
         jest.spyOn(repository, "createMany").mockRejectedValueOnce(failure);
-        await expect(service.initializeTables([new TableDto()])).rejects.toBe(failure);
+        await expect(service.initializeTables([new TableDto({})])).rejects.toBe(failure);
     });
 });

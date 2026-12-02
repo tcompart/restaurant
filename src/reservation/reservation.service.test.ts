@@ -60,7 +60,7 @@ describe('ReservationService', () => {
         });
 
         it('should throw TooManyReservationError when too many reservations are made', async () => {
-            await tableDatabase.upsert(new TableDto(1, 10, "Test Table", false, "square", true, "SET_UP", "1"));
+            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "1"}));
             await reservationDatabase.create(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5, [{tableId: "1"}]));
             const reservation = new ReservationImpl('2023-03-11 19:00', someEmail, someName, 5);
             await expect(reservationService.applyReservation(reservation)).rejects.toThrow(TooManyReservationError);

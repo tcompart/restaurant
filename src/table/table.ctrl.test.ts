@@ -11,9 +11,9 @@ dayjs.extend(duration);
 describe("TableController", () => {
     test("returns tables from the repository using the supplied configuration", async () => {
         const repository = new InMemoryTableRepository();
-        const stored = await repository.upsert(new TableDto(1, 4, "Fenster"));
+        const stored = await repository.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Fenster"}));
         const configuration: Configuration = {
-            tables: [new TableDto(1, 2, "Not in repository")],
+            tables: [new TableDto({minCapacity: 1, maxCapacity: 2, name: "Not in repository"})],
             opens: new TimeOfDay(8),
             lastSeating: new TimeOfDay(20, 30),
             seatingDuration: dayjs.duration({minutes: 100})

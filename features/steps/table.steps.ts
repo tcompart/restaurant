@@ -21,7 +21,7 @@ setWorldConstructor(TableWorld);
 
 Given("a table {string} with minimum capacity {int} and maximum capacity {int} people",
     function (this: TableWorld, name: string, min: number, max: number) {
-        this.table = new TableDto(min, max, name, false, "square", true, "UNKNOWN");
+        this.table = new TableDto({minCapacity: min, maxCapacity: max, name, communityTable: false, shape: "square", isActive: true, setupStatus: "UNKNOWN"});
     });
 
 When("the table is saved", async function (this: TableWorld) {

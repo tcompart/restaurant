@@ -25,7 +25,7 @@ describe('TableRepository', () => {
             const db = new DatabaseTableRepository();
             const inMemory = new InMemoryTableRepository();
 
-            const tableDto = new TableDto(2, 4, "Terrasse", false, "square", true, "SET_UP");
+            const tableDto = new TableDto({minCapacity: 2, maxCapacity: 4, name: "Terrasse", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"});
             const dbEntity = await db.upsert(tableDto);
             const inMemoryEntity = await inMemory.upsert(tableDto);
 
@@ -51,7 +51,7 @@ describe('TableRepository', () => {
         });
 
         test('getAll returns all tables', async () => {
-            await repository.upsert(new TableDto(1, 4, "Table 1"));
+            await repository.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Table 1"}));
             const tables = await repository.getAll();
             expect(tables.length).toBeGreaterThan(0);
         });
@@ -112,7 +112,7 @@ describe('TableRepository', () => {
 
         // noinspection DuplicatedCode because we have to test postgres as well
         test('getAll returns all tables', async () => {
-            await repository.upsert(new TableDto(1, 4, "Table 1"));
+            await repository.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Table 1"}));
             const tables = await repository.getAll();
             expect(tables.length).toBeGreaterThan(0);
         });

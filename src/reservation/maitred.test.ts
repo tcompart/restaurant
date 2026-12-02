@@ -22,7 +22,7 @@ describe('Maître de Salle', () => {
     one.setHours(13, 0);
 
     const createTable = (numberOfSeats: number, isCommunityTable: boolean = false) => {
-        return new TableDto(1, numberOfSeats, "Standard", isCommunityTable, "unspecified", true, "UNKNOWN");
+        return new TableDto({minCapacity: 1, maxCapacity: numberOfSeats, name: "Standard", communityTable: isCommunityTable, shape: "unspecified", isActive: true, setupStatus: "UNKNOWN"});
     }
 
     describe('willAccept', () => {

@@ -4,6 +4,18 @@ import {Reservation} from "@prisma/client";
 
 export type TableSetupStatus = "UNKNOWN" | "SET_UP" | "STORED" | "BROKEN" | "MISSING" | "ORDERED";
 
+export type TableDtoProps = {
+    minCapacity?: number;
+    maxCapacity?: number;
+    name?: string;
+    communityTable?: boolean;
+    shape?: string;
+    isActive?: boolean;
+    setupStatus?: TableSetupStatus;
+    id?: string;
+    reservations?: Reservation[];
+};
+
 /**
  * A table represents a physical table in the restaurant.
  * It has a number of seats and can be either a community table or a standard table.
@@ -62,16 +74,20 @@ export class TableDto implements Table {
     private readonly _setupStatus: TableSetupStatus;
     private readonly _reservations: Reservation[];
 
-    constructor(minCapacity?: number, maxCapacity?: number, name?: string, communityTable?: boolean, shape?: string, isActive?: boolean, setupStatus?: TableSetupStatus, id?: string, reservations?: Reservation[]) {
-        this._id = id ?? crypto.randomUUID();
-        this._minCapacity = minCapacity ?? 1;
-        this._maxCapacity = maxCapacity ?? this._minCapacity;
-        this._name = name ?? "Standard";
-        this._shape = shape ?? "unspecified";
-        this._communityTable = communityTable ?? false;
-        this._isActive = isActive ?? true;
-        this._setupStatus = setupStatus ?? "UNKNOWN";
-        this._reservations = reservations ?? [];
+    constructur() {
+        this.constructor({})
+    }
+
+    constructor(props: TableDtoProps = {}) {
+        this._id = props.id ?? crypto.randomUUID();
+        this._minCapacity = props.minCapacity ?? 1;
+        this._maxCapacity = props.maxCapacity ?? this._minCapacity;
+        this._name = props.name ?? "Standard";
+        this._shape = props.shape ?? "unspecified";
+        this._communityTable = props.communityTable ?? false;
+        this._isActive = props.isActive ?? true;
+        this._setupStatus = props.setupStatus ?? "UNKNOWN";
+        this._reservations = props.reservations ?? [];
     }
 
     fits(seating: Seating): boolean {
@@ -112,7 +128,16 @@ export class TableDto implements Table {
 }
 
 export function createDefaultTable(id?: string): TableDto {
-    return new TableDto(1, 8, "Standard", false, "unspecified", true, "UNKNOWN", id);
+    return new TableDto({
+        minCapacity: 1,
+        maxCapacity: 8,
+        name: "Standard",
+        communityTable: false,
+        shape: "unspecified",
+        isActive: true,
+        setupStatus: "UNKNOWN",
+        id
+    });
 }
 
 export function toEntity(table: Table): TableEntity {

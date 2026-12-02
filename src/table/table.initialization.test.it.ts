@@ -27,7 +27,7 @@ describeDatabase("database table inventory initialization", () => {
     });
 
     test("keeps the existing inventory on subsequent starts", async () => {
-        const tables = [new TableDto(1, 4, "A"), new TableDto(2, 8, "B")];
+        const tables = [new TableDto({minCapacity: 1, maxCapacity: 4, name: "A"}), new TableDto({minCapacity: 2, maxCapacity: 8, name: "B"})];
         await service.initializeTables(tables);
         expect(await prisma.table.count()).toBe(2);
         const ids = (await prisma.table.findMany()).map(table => table.id).sort((left, right) => left.localeCompare(right));
@@ -39,18 +39,18 @@ describeDatabase("database table inventory initialization", () => {
     });
 
     test("preserves an existing inventory", async () => {
-        await repository.upsert(new TableDto(1, 2, "Bestand"));
-        await service.initializeTables([new TableDto(1, 4, "Import")]);
+        await repository.upsert(new TableDto({minCapacity: 1, maxCapacity: 2, name: "Bestand"}));
+        await service.initializeTables([new TableDto({minCapacity: 1, maxCapacity: 4, name: "Import"})]);
         expect(await prisma.table.findMany()).toMatchObject([{name: "Bestand"}]);
     });
 
     test("rolls back the complete import on failure", async () => {
         await expect(service.initializeTables([
-            new TableDto(1, 2, "First"),
-            new TableDto(1, 2, "x".repeat(256))
+            new TableDto({minCapacity: 1, maxCapacity: 2, name: "First"}),
+            new TableDto({minCapacity: 1, maxCapacity: 2, name: "x".repeat(256)})
         ])).rejects.toThrow();
         expect(await prisma.table.count()).toBe(0);
-        await service.initializeTables([new TableDto(1, 2, "Retry")]);
+        await service.initializeTables([new TableDto({minCapacity: 1, maxCapacity: 2, name: "Retry"})]);
         expect(await prisma.table.count()).toBe(1);
     });
 });

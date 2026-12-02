@@ -134,7 +134,7 @@ describe('Restaurant', () => {
   test('a reservation is visible to subsequent availability and calendar requests', async () => {
     const database = new FakeDatabase();
     const tableDatabase = new InMemoryTableRepository();
-    await tableDatabase.upsert(new TableDto(1, 10, 'Test Table', false, 'square', true, 'SET_UP'));
+    await tableDatabase.upsert(new TableDto({maxCapacity: 10, name: 'Test Table', shape: 'square', setupStatus: 'SET_UP'}));
     const repository = jest.spyOn(services, 'getReservationRepository').mockReturnValue(database);
     const tableRepository = jest.spyOn(services, 'getTableRepository').mockReturnValue(tableDatabase);
     try {
