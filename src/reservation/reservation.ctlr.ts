@@ -1,35 +1,27 @@
 import {ReservationDTO} from "./reservation.dto";
 import {Identifiable, ReservationImpl} from "./reservation.impl";
-import MaitreDeSalle from "./maitreDeSalle";
 import dayjs from "dayjs";
 import {ReservationRepository} from "./reservationRepository";
-import {BadRequest, TooManyReservationError} from "./errorHandling";
+import {BadRequest} from "./errorHandling";
 import {Reservation} from "./reservation";
 import {isValidDate} from "../validation/validator.date";
 import {Configuration, Default} from "./configuration";
+import {TableRepository} from "../table/table.repository";
+import ReservationService from "./reservation.service";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
 
 export class ReservationController {
-  private readonly _repository: ReservationRepository;
-  private readonly _maitreDeSalle: MaitreDeSalle;
-  private readonly _configuration: Configuration;
+  private readonly _service: ReservationService;
 
-  constructor(db: ReservationRepository, configuration: Configuration = new Default()) {
-    this._repository = db;
-    this._configuration = configuration;
-    this._maitreDeSalle = new MaitreDeSalle(
-        this._configuration.opens,
-        this._configuration.lastSeating,
-        this._configuration.seatingDuration,
-        this._configuration.tables,
-    );
+  constructor(db: ReservationRepository, tableRepository: TableRepository, configuration: Configuration = new Default()) {
+    this._service = new ReservationService(db, tableRepository, configuration);
   }
 
   async post(reservationDTO: ReservationDTO): Promise<Identifiable> {
     const reservation = this.validateReservation(reservationDTO);
-    return this.applyReservation(reservation);
+    return this._service.applyReservation(reservation);
   }
 
   async checkAvailability(at: string, quantity: number): Promise<boolean> {
@@ -40,9 +32,7 @@ export class ReservationController {
       throw new BadRequest("quantity must be a positive integer", "400");
     }
 
-    const date = new Date(at);
-    const reservations = await this._repository.read(date);
-    return this._maitreDeSalle.isAvailable(date, reservations, quantity);
+    return this._service.isAvailable(new Date(at), quantity);
   }
 
   async checkAvailabilityFromTo(from: string, to: string, quantity: number): Promise<Date[]> {
@@ -57,29 +47,15 @@ export class ReservationController {
     if (fromDate.getTime() > toDate.getTime()) {
       throw new BadRequest("from must be before to", "400");
     }
-    // Adjust the range by the seating duration to account for overlapping reservations
-    const durationMs = this._configuration.seatingDuration.asMilliseconds();
-    const reservations = await this._repository.read(
-        new Date(fromDate.getTime() - durationMs),
-        new Date(toDate.getTime() + durationMs)
-    );
-    return this._maitreDeSalle.getAvailableDates(fromDate, toDate, reservations, quantity);
+    return await this._service.checkAvailability(fromDate, toDate, quantity);
   }
 
   private validateReservation(reservationDTO: ReservationDTO): ReservationImpl {
     try {
-      return new ReservationImpl(reservationDTO.at, reservationDTO.email, reservationDTO.name, reservationDTO.quantity);
+      return this._service.validateReservation(reservationDTO);
     } catch (error: any) {
       throw new BadRequest(error.message, "400");
     }
-  }
-
-  private async applyReservation(reservation: ReservationImpl): Promise<Identifiable> {
-    const reservations = await this._repository.read(reservation.at);
-    if (this._maitreDeSalle.willAccept(reservation.at, reservations, reservation)) {
-      return this._repository.create(reservation);
-    }
-    throw new TooManyReservationError();
   }
 
   async get(params? : Map<string, object>) : Promise<Reservation[]> {
@@ -87,6 +63,6 @@ export class ReservationController {
     const realMax: Date = dayjs().add(1, 'month').toDate();
     const min = params?.get('min') as unknown as string;
     const max = params?.get('max') as unknown as string;
-    return await this._repository.read(min == null ? realMin : new Date(min), max == null ? realMax : new Date(max));
+    return await this._service.getReservations(min == null ? realMin : new Date(min), max == null ? realMax : new Date(max));
   }
 }

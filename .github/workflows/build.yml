@@ -26,25 +26,12 @@ jobs:
       - name: Generate Prisma Client
         run: npx --ignore-scripts prisma generate
 
-      - name: Start Docker Compose
-        run: docker compose -f docker-compose.yml up -d
-
-      - name: Wait for Postgres to be ready
-        run: |
-          echo "Waiting for PostgreSQL..."
-          for i in {1..10}; do
-            docker compose exec db pg_isready -U root && echo "Postgres is ready!" && exit 0
-            echo "Not ready yet... retrying in 3s"
-            sleep 3
-          done
-          echo "Postgres did not become ready in time" && exit 1
+      - name: Run BDD scenarios (incl. @database)
+        run: npm run test:bdd:docker
 
       - name: Run tests
         run: npm test
 
-      - name: Stop Docker Compose
-        if: always()
-        run: docker compose -f docker-compose.yml down
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4

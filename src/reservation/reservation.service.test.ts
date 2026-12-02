@@ -1,22 +1,69 @@
 import ReservationService from "./reservation.service";
 import {ReservationDTO} from "./reservation.dto";
+import {FakeDatabase} from "./fake-database";
+import {InMemoryTableRepository} from "../table/table.repository";
+import {Configuration} from "./configuration";
+import {BadRequest, TooManyReservationError} from "./errorHandling";
+import {TableDto} from "../table/table";
+import {ReservationImpl} from "./reservation.impl";
+import {TimeOfDay} from "./timeOfDay";
+import dayjs from "dayjs";
+
+const duration = require('dayjs/plugin/duration')
+dayjs.extend(duration)
 
 describe('ReservationService', () => {
 
     const someName = 'This is a name';
     const someEmail = 'me@mail.com';
 
-    it.each([
-        '99-2343-2343:32894;:343',
-        'hallo',
-        '',
-        '2023-02-31 10:00',
-    ])(' requires to fail on invalid date %p', async (invalidDate) => {
-        const reservationDTO = new ReservationDTO(invalidDate, someEmail, someName, 5);
-        expect(() => new ReservationService().mapToValidReservation(reservationDTO)).toThrow(invalidDate + " is not a valid date");
+    describe('validateReservation', () => {
+
+        const reservationDatabase = new FakeDatabase();
+        const tableDatabase = new InMemoryTableRepository();
+        const reservationService = new ReservationService(reservationDatabase, tableDatabase, {} as Configuration);
+
+
+        it.each([
+            '99-2343-2343:32894;:343',
+            'hallo',
+            '',
+            '2023-02-31 10:00',
+        ])(' requires to fail on invalid date %p', async (invalidDate) => {
+            const reservationDTO = new ReservationDTO(invalidDate, someEmail, someName, 5);
+            expect(() => reservationService.validateReservation(reservationDTO)).toThrow(invalidDate + " is not a valid date");
+        });
+
+        it('not allowed without emails', async () => {
+            expect(() => reservationService.validateReservation(new ReservationDTO(new Date('2023-03-11 19:00').toISOString(), '', someName, 5))).toThrow("email needs to be defined.");
+        });
     });
 
-    it('not allowed without emails', async () => {
-        expect(() => new ReservationService().mapToValidReservation(new ReservationDTO('2023-03-11 19:00', '', someName, 5))).toThrow("email needs to be defined.");
+
+    describe('reserve', () => {
+        const reservationDatabase = new FakeDatabase();
+        const tableDatabase = new InMemoryTableRepository();
+        const reservationService = new ReservationService(
+            reservationDatabase,
+            tableDatabase,
+            {
+                opens: new TimeOfDay(17, 30),
+                lastSeating: new TimeOfDay(20, 30),
+                seatingDuration: dayjs.duration({minutes: 100}),
+            } as Configuration
+        );
+
+        it('should throw BadRequest when no tables are available', async () => {
+            const reservationDTO = new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5);
+            const reservation = reservationService.validateReservation(reservationDTO);
+            await expect(reservationService.applyReservation(reservation)).rejects.toThrow(BadRequest);
+        });
+
+        it('should throw TooManyReservationError when too many reservations are made', async () => {
+            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "1"}));
+            await reservationDatabase.create(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5, [{tableId: "1"}]));
+            const reservation = new ReservationImpl('2023-03-11 19:00', someEmail, someName, 5);
+            await expect(reservationService.applyReservation(reservation)).rejects.toThrow(TooManyReservationError);
+        });
     });
 })

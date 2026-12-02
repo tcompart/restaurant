@@ -1,7 +1,7 @@
 import {Duration} from "dayjs/plugin/duration";
 import dayjs from "dayjs";
 import {Reservation} from "./reservation";
-import Table from "./table";
+import Table from "../table/table";
 import {TimeOfDay} from "./timeOfDay";
 import {Seating} from "./seating";
 import {BadRequest, TooManyReservationError} from "./errorHandling";
@@ -50,6 +50,47 @@ export default class MaitreDeSalle {
         return slots;
     }
 
+    allocate(relevantReservations: Reservation[], tables: Table[]): Table[] {
+        // Simulate seating for overlapping reservations and return the remaining free tables.
+        const remainingTables = [...tables];
+
+        for (const relevantReservation of relevantReservations) {
+            const seating = new Seating(relevantReservation, this.seatingDuration);
+            const table = remainingTables
+                .filter(candidate => candidate.fits(seating))
+                .sort((a, b) => a.maxCapacity - b.maxCapacity)[0];
+
+            if (!table) {
+                throw new TooManyReservationError();
+            }
+
+            this.reserveTable(table, remainingTables);
+        }
+        return remainingTables;
+    }
+
+    private reserveTable(table: Table, remainingTables: Table[]): void {
+        // Standard tables are exclusive and must be removed once occupied.
+        if (table.isCommunityTable) {
+            return;
+        }
+
+        const index = remainingTables.findIndex(candidate => candidate.id === table.id);
+        if (index >= 0) {
+            remainingTables.splice(index, 1);
+        }
+    }
+
+    findAvailableTables(candidateAt: Date | string, quantity: number, existingReservations: Reservation[], tables: Table[] = this.tables): Table[] {
+        const candidateSeating = new Seating({at: candidateAt, quantity}, this.seatingDuration);
+        const overlappingReservations = existingReservations
+            .filter(reservation => candidateSeating.overlaps(reservation, this.seatingDuration));
+
+        return tables
+            .filter(table => this.canSeatOnTable(table, candidateSeating, overlappingReservations))
+            .sort((a, b) => a.maxCapacity - b.maxCapacity);
+    }
+
     private canAccommodate(checkAt: Date, seatingAt: Date | string, existingReservations: Reservation[], quantity: number): boolean {
         if (this.tables.length <= 0) {
             throw new BadRequest("Maître De Salle does not accept reservation", "400");
@@ -65,6 +106,12 @@ export default class MaitreDeSalle {
         }
         const relevantReservations = existingReservations
             .filter(reservation => seating.overlaps(reservation, this.seatingDuration));
+
+        const hasTableAssignments = relevantReservations.some(reservation => (reservation.tables?.length ?? 0) > 0);
+        if (hasTableAssignments) {
+            return this.findAvailableTables(seatingAt, quantity, relevantReservations, this.tables).length > 0;
+        }
+
         const tables = this.allocate(relevantReservations, this.tables);
         return tables.some(table => table.fits(seating));
     }
@@ -75,19 +122,31 @@ export default class MaitreDeSalle {
             dayjs(now).isAfter(this.lastSeating.atDate(now).toDate());
     }
 
-    private allocate(relevantReservations: Reservation[], tables: Table[]): Table[] {
-        // find for the relevant reservations the correct tables;
-        const localTables = [...tables];
-        for (const relevantReservation of relevantReservations) {
-            const table = localTables.find(table => table.fits(new Seating(relevantReservation, this.seatingDuration)));
-            if (table) {
-                const seating = new Seating(relevantReservation, this.seatingDuration);
-                const index = localTables.indexOf(table);
-                localTables[index] = table.reserve(seating);
-            } else {
-                throw new TooManyReservationError()
-            }
+    private canSeatOnTable(table: Table, candidateSeating: Seating, overlappingReservations: Reservation[]): boolean {
+        if (!table.fits(candidateSeating)) {
+            return false;
         }
-        return localTables;
+
+        const reservationsForTable = overlappingReservations
+            .filter(reservation => this.reservationUsesTable(reservation, table.id));
+
+        if (reservationsForTable.length === 0) {
+            return true;
+        }
+
+        if (!table.isCommunityTable) {
+            return false;
+        }
+
+        const occupiedSeats = reservationsForTable.reduce((sum, reservation) => sum + reservation.quantity, 0);
+        return occupiedSeats + candidateSeating.quantity <= table.maxCapacity;
+    }
+
+    private reservationUsesTable(reservation: Reservation, tableId: string): boolean {
+        if (!reservation.tables || reservation.tables.length === 0) {
+            return false;
+        }
+
+        return reservation.tables.some(tableRef => tableRef.tableId === tableId);
     }
 }

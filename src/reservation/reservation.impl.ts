@@ -1,20 +1,25 @@
 import dayjs from "dayjs";
-import {Reservation} from "./reservation";
+import {Reservation, ReservationTableLink} from "./reservation";
 import {isValidDate} from "../validation/validator.date";
 
 export class Identifiable {
-    id: string | null | undefined;
+    id: string;
+
+    constructor(id: string) {
+        this.id = id;
+    }
 }
 
 export class ReservationImpl extends Identifiable implements Reservation {
     at: Date;
-    private readonly createdAt: Date;
+    readonly createdAt: Date;
     email: string;
     name: string;
     quantity: number;
+    tables: ReservationTableLink[] | null
 
-    constructor(at: Date|string, email: string, name: string | null, quantity: number) {
-        super();
+    constructor(at: Date|string, email: string, name: string | null, quantity: number, tables: ReservationTableLink[] | null = null) {
+        super(crypto.randomUUID());
         if (!at || !isValidDate(at)) {
             throw new Error(`${at} is not a valid date`);
         }
@@ -30,5 +35,6 @@ export class ReservationImpl extends Identifiable implements Reservation {
         this.email = email;
         this.name = name ?? "";
         this.quantity = quantity;
+        this.tables = tables;
     }
 }
