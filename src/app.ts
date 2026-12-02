@@ -40,9 +40,7 @@ app.get('/reservations/calendar', createCalendarRoute());
 app.get('/reservations', getReservationsRoute());
 
 export async function startServer(tableRepository = getTableRepository()) {
-  console.log(`Starting server in ${process.env.NODE_ENV} mode on ${host}`);
   const initializationService = new TableInitializationService(tableRepository);
-  console.log(`Initializing tables with configuration: ${JSON.stringify(configuration.tables)}`);
   try {
     await initializationService.initializeTables(configuration.tables);
   } finally {

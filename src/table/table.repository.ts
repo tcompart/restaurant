@@ -16,7 +16,6 @@ export interface TableRepository {
 
 export class InMemoryTableRepository extends Array<TableEntity> implements TableRepository {
     async createMany(tables: Table[]): Promise<void> {
-        console.log(`Creating ${tables.length} tables in memory`);
         const entities = tables.map(table => new TableEntity(
             table.minCapacity, table.maxCapacity, table.name, table.isCommunityTable,
             table.shape, table.isActive, table.setupStatus
@@ -92,7 +91,6 @@ export class DatabaseTableRepository implements TableRepository {
         if ((await this.getAll()).length > 0) {
             return;
         }
-        console.log(`Creating ${tables.length} tables in database`);
         await this.prisma.table.createMany({data: tables.map(tableData)});
     }
 
