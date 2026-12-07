@@ -7,14 +7,16 @@ import {InMemoryTableRepository} from "./table.repository";
 import {TableDto, TableSetupStatus} from "./table";
 import {FakeDatabase} from "../reservation/fake-database";
 import {ReservationDTO} from "../reservation/reservation.dto";
+import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
 
 dayjs.extend(duration);
 
 const createFixture = (configuration: Configuration = new Default()) => {
     const repository = new InMemoryTableRepository();
     const reservationRepository = new FakeDatabase();
-    const controller = new TableController(repository, reservationRepository, configuration);
-    return {repository, reservationRepository, controller};
+    const taskRepository = new InMemoryReservationTaskRepository();
+    const controller = new TableController(repository, reservationRepository, configuration, taskRepository);
+    return {repository, reservationRepository, taskRepository, controller};
 };
 
 const createStoredTable = async (
@@ -150,6 +152,146 @@ describe("TableController", () => {
             expect(result.setupStatus).toBe(setupStatus);
             const updatedReservation = reservationRepository.getById(reservation.id);
             expect(updatedReservation?.tables?.[0].tableId).toBe(stored.id);
+        });
+    });
+
+    describe("tasks", () => {
+        test("lists only open tasks when requested", async () => {
+            const {repository, controller, taskRepository} = createFixture();
+            const stored = await createStoredTable(repository, {setupStatus: "SET_UP"});
+            const task = await taskRepository.create({
+                reservationId: "reservation-4",
+                tableIds: [stored.id],
+                taskType: "PREPARE_TABLE",
+                reason: "Set up table",
+                dueAt: new Date("2030-01-15T12:00:00.000Z"),
+                createdBy: "host"
+            });
+            await controller.completeTask(task.id);
+
+            const openTasks = await controller.listTasks({status: "OPEN"});
+            expect(openTasks).toEqual([]);
+        });
+
+        test("completes task with optimistic locking and increments version", async () => {
+            const {repository, controller, taskRepository} = createFixture();
+            const stored = await createStoredTable(repository, {setupStatus: "SET_UP"});
+            const task = await taskRepository.create({
+                reservationId: "reservation-5",
+                tableIds: [stored.id],
+                taskType: "PREPARE_TABLE",
+                reason: "Set up table",
+                dueAt: new Date("2030-01-15T12:00:00.000Z"),
+                createdBy: "host"
+            });
+
+            const completed = await controller.completeTask(task.id);
+
+            expect(completed.status).toBe("DONE");
+            expect(completed.version).toBe(2);
+        });
+
+        test("rejects completion when task is already done", async () => {
+            const {repository, controller, taskRepository} = createFixture();
+            const stored = await createStoredTable(repository, {setupStatus: "SET_UP"});
+            const task = await taskRepository.create({
+                reservationId: "reservation-6",
+                tableIds: [stored.id],
+                taskType: "PREPARE_TABLE",
+                reason: "Set up table",
+                dueAt: new Date("2030-01-15T12:00:00.000Z"),
+                createdBy: "host"
+            });
+
+            await controller.completeTask(task.id);
+
+            await expect(controller.completeTask(task.id)).rejects.toThrow("Task not found or already done");
+        });
+
+        test("lists tasks in a dueAt date range", async () => {
+            const {repository, controller, taskRepository} = createFixture();
+            const stored = await createStoredTable(repository);
+
+            await taskRepository.create({
+                reservationId: "reservation-7",
+                tableIds: [stored.id],
+                taskType: "PREPARE_TABLE",
+                reason: "Early task",
+                dueAt: new Date("2030-01-15T10:00:00.000Z"),
+                createdBy: "system"
+            });
+            await taskRepository.create({
+                reservationId: "reservation-8",
+                tableIds: [stored.id],
+                taskType: "PREPARE_TABLE",
+                reason: "In-range task",
+                dueAt: new Date("2030-01-15T12:00:00.000Z"),
+                createdBy: "system"
+            });
+
+            const result = await controller.listTasks({
+                from: "2030-01-15T11:00:00.000Z",
+                to: "2030-01-15T13:00:00.000Z"
+            });
+
+            expect(result).toHaveLength(1);
+            expect(result[0].reservationId).toBe("reservation-8");
+        });
+
+        test("blocks clarification task completion while table is UNKNOWN", async () => {
+            const {repository, controller, taskRepository} = createFixture();
+            const table = await createStoredTable(repository, {setupStatus: "UNKNOWN", name: "Tisch 11"});
+
+            const task = await taskRepository.create({
+                reservationId: "reservation-9",
+                tableIds: [table.id],
+                taskType: "CLARIFY_TABLE_STATUS",
+                reason: "Clarify setup status before service",
+                dueAt: new Date("2030-01-15T12:00:00.000Z"),
+                createdBy: "system"
+            });
+
+            await expect(controller.completeTask(task.id))
+                .rejects.toThrow("Cannot complete clarification task while table status is UNKNOWN");
+
+            await controller.changeTableStatus({
+                tableId: table.id,
+                name: table.name,
+                isActive: true,
+                reason: "Table confirmed as prepared",
+                tableStatus: "SET_UP"
+            });
+
+            const completed = await controller.completeTask(task.id);
+            expect(completed.status).toBe("DONE");
+        });
+
+        test("blocks preparation task completion while table is not SET_UP", async () => {
+            const {repository, controller, taskRepository} = createFixture();
+            const table = await createStoredTable(repository, {setupStatus: "STORED", name: "Tisch 12"});
+
+            const task = await taskRepository.create({
+                reservationId: "reservation-10",
+                tableIds: [table.id],
+                taskType: "PREPARE_TABLE",
+                reason: "Prepare table before reservation",
+                dueAt: new Date("2030-01-15T12:00:00.000Z"),
+                createdBy: "system"
+            });
+
+            await expect(controller.completeTask(task.id))
+                .rejects.toThrow("Cannot complete preparation task while table status is not SET_UP");
+
+            await controller.changeTableStatus({
+                tableId: table.id,
+                name: table.name,
+                isActive: true,
+                reason: "Table prepared by staff",
+                tableStatus: "SET_UP"
+            });
+
+            const completed = await controller.completeTask(task.id);
+            expect(completed.status).toBe("DONE");
         });
     });
 });

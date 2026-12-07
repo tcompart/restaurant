@@ -6,12 +6,14 @@ import {TableDto, TableEntity} from "./table";
 import {TableRepository} from "./table.repository";
 import TableService from "./table.service";
 import {ReservationRepository} from "../reservation/reservationRepository";
+import {ReservationTaskRepository} from "./reservation.task.repository";
 
 dayjs.extend(duration);
 
 describe("TableService", () => {
     let repository: jest.Mocked<TableRepository>;
     let reservations: jest.Mocked<ReservationRepository>;
+    let tasks: jest.Mocked<ReservationTaskRepository>;
     let service: TableService;
 
     beforeEach(() => {
@@ -29,13 +31,18 @@ describe("TableService", () => {
             read: jest.fn(),
             delete: jest.fn()
         };
+        tasks = {
+            create: jest.fn(),
+            list: jest.fn(),
+            complete: jest.fn()
+        };
         const configuration: Configuration = {
             tables: [],
             opens: new TimeOfDay(8),
             lastSeating: new TimeOfDay(20, 30),
             seatingDuration: dayjs.duration({minutes: 100})
         };
-        service = new TableService(repository, configuration, reservations);
+        service = new TableService(repository, configuration, reservations, tasks);
     });
 
     test("saves a valid table and returns the repository result", async () => {

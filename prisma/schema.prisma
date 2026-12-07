@@ -20,6 +20,7 @@ model Reservation {
   email     String
   quantity  Int                @default(0)
   tables    ReservationTable[]
+  tasks     ReservationTask[]
 }
 
 enum TableSetupStatus {
@@ -32,15 +33,55 @@ enum TableSetupStatus {
 }
 
 model Table {
-  id             String             @id @default(uuid())
-  name           String             @db.VarChar(255)
-  shape          String             @db.VarChar(255)
+  id             String                 @id @default(uuid())
+  name           String                 @db.VarChar(255)
+  shape          String                 @db.VarChar(255)
   minCapacity    Int
   maxCapacity    Int
-  communityTable Boolean            @default(false)
-  isActive       Boolean            @default(true)
-  setupStatus    TableSetupStatus   @default(UNKNOWN)
+  communityTable Boolean                @default(false)
+  isActive       Boolean                @default(true)
+  setupStatus    TableSetupStatus       @default(UNKNOWN)
   reservations   ReservationTable[]
+  tasks          ReservationTaskTable[]
+}
+
+enum ReservationTaskType {
+  PREPARE_TABLE
+  CLARIFY_TABLE_STATUS
+  PREPARE_COMBINATION
+}
+
+enum ReservationTaskStatus {
+  OPEN
+  DONE
+}
+
+model ReservationTask {
+  id            String                 @id @default(uuid())
+  reservationId String
+  reservation   Reservation            @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+  taskType      ReservationTaskType
+  status        ReservationTaskStatus  @default(OPEN)
+  reason        String                 @db.VarChar(255)
+  dueAt         DateTime
+  note          String?
+  createdBy     String                 @db.VarChar(255)
+  createdAt     DateTime               @default(now())
+  version       Int                    @default(1)
+  tables        ReservationTaskTable[]
+
+  @@index([status, dueAt])
+  @@index([reservationId])
+}
+
+model ReservationTaskTable {
+  taskId  String
+  tableId String
+  task    ReservationTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  table   Table           @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@id([taskId, tableId])
+  @@index([tableId])
 }
 
 model ReservationTable {

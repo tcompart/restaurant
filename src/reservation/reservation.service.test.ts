@@ -8,6 +8,7 @@ import {TableDto} from "../table/table";
 import {ReservationImpl} from "./reservation.impl";
 import {TimeOfDay} from "./timeOfDay";
 import dayjs from "dayjs";
+import {InMemoryReservationTaskRepository} from "../table/reservation.task.repository";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -21,7 +22,8 @@ describe('ReservationService', () => {
 
         const reservationDatabase = new FakeDatabase();
         const tableDatabase = new InMemoryTableRepository();
-        const reservationService = new ReservationService(reservationDatabase, tableDatabase, {} as Configuration);
+        const taskRepository = new InMemoryReservationTaskRepository();
+        const reservationService = new ReservationService(reservationDatabase, tableDatabase, {} as Configuration, taskRepository);
 
 
         it.each([
@@ -43,6 +45,7 @@ describe('ReservationService', () => {
     describe('reserve', () => {
         const reservationDatabase = new FakeDatabase();
         const tableDatabase = new InMemoryTableRepository();
+        const taskRepository = new InMemoryReservationTaskRepository();
         const reservationService = new ReservationService(
             reservationDatabase,
             tableDatabase,
@@ -50,7 +53,8 @@ describe('ReservationService', () => {
                 opens: new TimeOfDay(17, 30),
                 lastSeating: new TimeOfDay(20, 30),
                 seatingDuration: dayjs.duration({minutes: 100}),
-            } as Configuration
+            } as Configuration,
+            taskRepository
         );
 
         it('should throw BadRequest when no tables are available', async () => {
@@ -78,6 +82,42 @@ describe('ReservationService', () => {
 
             expect(stored).toBeDefined();
             expect(stored?.tables).toEqual([{tableId: 'small'}]);
+        });
+
+        it('should create system tasks for stored and unknown tables', async () => {
+            await tableDatabase.deleteAll();
+            await tableDatabase.upsert(new TableDto({
+                minCapacity: 1,
+                maxCapacity: 2,
+                name: "Stored",
+                communityTable: false,
+                shape: "square",
+                isActive: true,
+                setupStatus: "STORED",
+                id: "stored"
+            }));
+            await tableDatabase.upsert(new TableDto({
+                minCapacity: 1,
+                maxCapacity: 2,
+                name: "Unknown",
+                communityTable: false,
+                shape: "square",
+                isActive: true,
+                setupStatus: "UNKNOWN",
+                id: "unknown"
+            }));
+
+            const reservation = new ReservationImpl('2030-03-12 19:00', 'tasks@test.com', someName, 4);
+            await reservationService.applyReservation(reservation);
+
+            const tasks = await taskRepository.list();
+            expect(tasks.map(task => task.taskType).sort()).toEqual([
+                "CLARIFY_TABLE_STATUS",
+                "PREPARE_COMBINATION",
+                "PREPARE_TABLE"
+            ]);
+            expect(tasks.every(task => task.reservationId === reservation.id)).toBe(true);
+            expect(tasks.every(task => task.createdBy === "system")).toBe(true);
         });
     });
 })

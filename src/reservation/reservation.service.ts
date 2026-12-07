@@ -8,16 +8,25 @@ import MaitreDeSalle from "./maitreDeSalle";
 import {Configuration} from "./configuration";
 import {TableRepository} from "../table/table.repository";
 import {Reservation} from "./reservation";
+import {ReservationTaskRepository} from "../table/reservation.task.repository";
+import {ReservationTaskType} from "../table/reservationTask";
 
 export default class ReservationService {
     private readonly _repository: ReservationRepository;
     private readonly _tableRepository: TableRepository;
     private readonly _configuration: Configuration;
+    private readonly _taskRepository: ReservationTaskRepository;
 
-    constructor(repo: ReservationRepository, tableRepo: TableRepository, configuration: Configuration) {
+    constructor(
+        repo: ReservationRepository,
+        tableRepo: TableRepository,
+        configuration: Configuration,
+        taskRepository: ReservationTaskRepository
+    ) {
         this._repository = repo;
         this._tableRepository = tableRepo;
         this._configuration = configuration;
+        this._taskRepository = taskRepository;
     }
 
     validateReservation(input: ReservationDTO): ReservationImpl {
@@ -59,7 +68,54 @@ export default class ReservationService {
 
         const seating = new Seating(reservation, this.getSeatingDuration());
         await this.reserve(availableTables, seating, reservation.at);
+        await this.createSystemTasksForReservation(reservation, availableTables);
         return reservation;
+    }
+
+    private async createSystemTasksForReservation(
+        reservation: ReservationImpl,
+        tables: (Table & {id: string})[]
+    ): Promise<void> {
+        const tasks: {taskType: ReservationTaskType; reason: string; tableIds: string[]}[] = [];
+
+        const storedTableIds = tables
+            .filter(table => table.setupStatus === "STORED")
+            .map(table => table.id);
+        if (storedTableIds.length > 0) {
+            tasks.push({
+                taskType: "PREPARE_TABLE",
+                reason: "Table is stored and must be prepared before seating",
+                tableIds: storedTableIds
+            });
+        }
+
+        const unknownTableIds = tables
+            .filter(table => table.setupStatus === "UNKNOWN")
+            .map(table => table.id);
+        if (unknownTableIds.length > 0) {
+            tasks.push({
+                taskType: "CLARIFY_TABLE_STATUS",
+                reason: "Table setup status is unknown and must be clarified",
+                tableIds: unknownTableIds
+            });
+        }
+
+        if (tables.length > 1) {
+            tasks.push({
+                taskType: "PREPARE_COMBINATION",
+                reason: "Multiple tables are required for this reservation",
+                tableIds: tables.map(table => table.id)
+            });
+        }
+
+        await Promise.all(tasks.map(task => this._taskRepository.create({
+            reservationId: reservation.id,
+            tableIds: [...new Set(task.tableIds)],
+            taskType: task.taskType,
+            reason: task.reason,
+            dueAt: new Date(reservation.at),
+            createdBy: "system"
+        })));
     }
 
     async reserve(remainingTables: Table[] & {id: string}[], seating: Seating, at: Date): Promise<void> {

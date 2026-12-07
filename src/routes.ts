@@ -1,14 +1,28 @@
 import {Request, Response} from 'express';
-import {getReservationRepository, getTableRepository} from "./reservation/service-injection";
+import {getReservationRepository, getReservationTaskRepository, getTableRepository} from "./reservation/service-injection";
 import {BadRequest, ErrorHandling} from "./reservation/errorHandling";
 import {ReservationController} from "./reservation/reservation.ctlr";
+import {TableController} from "./table/table.ctrl";
+import {ReservationTaskStatus} from "./table/reservationTask";
 
 import {Default} from "./reservation/configuration";
 
 export const configuration = new Default();
 
-export function getReservationController(reservationRepo = getReservationRepository(), tableRepo = getTableRepository()) {
-    return new ReservationController(reservationRepo, tableRepo, configuration);
+export function getReservationController(
+    reservationRepo = getReservationRepository(),
+    tableRepo = getTableRepository(),
+    taskRepo = getReservationTaskRepository()
+) {
+    return new ReservationController(reservationRepo, tableRepo, configuration, taskRepo);
+}
+
+export function getTableController(
+    tableRepo = getTableRepository(),
+    reservationRepo = getReservationRepository(),
+    taskRepo = getReservationTaskRepository()
+) {
+    return new TableController(tableRepo, reservationRepo, configuration, taskRepo);
 }
 
 export function createReservationRoute() {
@@ -81,3 +95,83 @@ export function getReservationsRoute() {
             .catch(err => res.send(err));
     };
 }
+
+export function getTablesRoute() {
+    return async (_req: Request, res: Response) => {
+        try {
+            const tables = await getTableController().getAllTables();
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(200);
+            res.send(JSON.stringify({tables}));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+}
+
+export function changeTableStatusRoute() {
+    return async (req: Request, res: Response) => {
+        const {tableId} = req.params;
+        const {name, isActive, reason, tableStatus} = req.body ?? {};
+        if (typeof tableId !== "string" || typeof name !== "string" || typeof isActive !== "boolean" || typeof reason !== "string") {
+            return new ErrorHandling(res).onRejected(new BadRequest("Invalid table status update request", "400"));
+        }
+        if (tableStatus !== undefined && typeof tableStatus !== "string") {
+            return new ErrorHandling(res).onRejected(new BadRequest("Invalid table status update request", "400"));
+        }
+        try {
+            const table = await getTableController().changeTableStatus({tableId, name, isActive, reason, tableStatus});
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(200);
+            res.send(JSON.stringify({table}));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+}
+
+function parseTableTaskFilter(query: Request['query']): { status?: ReservationTaskStatus; from?: string; to?: string } {
+    const {status, from, to} = query;
+    if (status !== undefined && status !== "OPEN" && status !== "DONE") {
+        throw new BadRequest("Invalid task status", "400");
+    }
+    if ((from !== undefined && typeof from !== "string") || (to !== undefined && typeof to !== "string")) {
+        throw new BadRequest("Invalid task date range", "400");
+    }
+    return {
+        status: status as ReservationTaskStatus | undefined,
+        from: from as string | undefined,
+        to: to as string | undefined,
+    };
+}
+
+export function getTableTasksRoute() {
+    return async (req: Request, res: Response) => {
+        try {
+            const tasks = await getTableController().listTasks(parseTableTaskFilter(req.query));
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(200);
+            res.send(JSON.stringify({tasks}));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+}
+
+export function completeTableTaskRoute() {
+    return async (req: Request, res: Response) => {
+        const {taskId} = req.params;
+        if (typeof taskId !== "string" || taskId.trim() === "") {
+            return new ErrorHandling(res).onRejected(new BadRequest("Invalid task id", "400"));
+        }
+        try {
+            const task = await getTableController().completeTask(taskId);
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(200);
+            res.send(JSON.stringify({task}));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+}
+

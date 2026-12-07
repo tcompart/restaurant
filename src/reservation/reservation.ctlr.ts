@@ -8,6 +8,7 @@ import {isValidDate} from "../validation/validator.date";
 import {Configuration, Default} from "./configuration";
 import {TableRepository} from "../table/table.repository";
 import ReservationService from "./reservation.service";
+import {InMemoryReservationTaskRepository, ReservationTaskRepository} from "../table/reservation.task.repository";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -15,8 +16,13 @@ dayjs.extend(duration)
 export class ReservationController {
   private readonly _service: ReservationService;
 
-  constructor(db: ReservationRepository, tableRepository: TableRepository, configuration: Configuration = new Default()) {
-    this._service = new ReservationService(db, tableRepository, configuration);
+  constructor(
+      db: ReservationRepository,
+      tableRepository: TableRepository,
+      configuration: Configuration = new Default(),
+      taskRepository: ReservationTaskRepository = new InMemoryReservationTaskRepository()
+  ) {
+    this._service = new ReservationService(db, tableRepository, configuration, taskRepository);
   }
 
   async post(reservationDTO: ReservationDTO): Promise<Identifiable> {

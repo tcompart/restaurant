@@ -5,23 +5,57 @@ import duration from "dayjs/plugin/duration";
 import {Default} from "../../src/reservation/configuration";
 import {InMemoryTableRepository} from "../../src/table/table.repository";
 import TableService from "../../src/table/table.service";
-import Table, {TableDto} from "../../src/table/table";
+import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {FakeDatabase} from "../../src/reservation/fake-database";
 import {ReservationDTO} from "../../src/reservation/reservation.dto";
+import {InMemoryReservationTaskRepository} from "../../src/table/reservation.task.repository";
+import {ReservationTaskEntity, ReservationTaskType} from "../../src/table/reservationTask";
 
 dayjs.extend(duration);
 
 class TableWorld extends World {
     readonly tableRepository = new InMemoryTableRepository();
     readonly reservationRepository = new FakeDatabase();
-    readonly service = new TableService(this.tableRepository, new Default(), this.reservationRepository);
+    readonly taskRepository = new InMemoryReservationTaskRepository();
+    readonly service = new TableService(this.tableRepository, new Default(), this.reservationRepository, this.taskRepository);
     table?: TableDto;
     saved?: Table;
     error?: Error;
     deactivationPreviewCount = 0;
+    taskUnderTest?: ReservationTaskEntity;
 }
 
 setWorldConstructor(TableWorld);
+
+const setupTaskForTable = async (
+    world: TableWorld,
+    setupStatus: TableSetupStatus,
+    taskType: ReservationTaskType,
+    reservationId: string,
+    reason: string,
+    tableName: string
+) => {
+    const savedTable = await world.service.saveTable(
+        new TableDto({
+            minCapacity: 2,
+            maxCapacity: 4,
+            name: tableName,
+            communityTable: false,
+            shape: "square",
+            isActive: true,
+            setupStatus
+        })
+    );
+    world.saved = savedTable;
+    world.taskUnderTest = await world.taskRepository.create({
+        reservationId,
+        tableIds: [savedTable.id],
+        taskType,
+        reason,
+        dueAt: new Date(Date.now() + 1000 * 60 * 60),
+        createdBy: "system"
+    });
+};
 
 Given("a table {string} with minimum capacity {int} and maximum capacity {int} people",
     function (this: TableWorld, name: string, min: number, max: number) {
@@ -94,5 +128,130 @@ When("table deactivation is prepared", async function (this: TableWorld) {
 
 Then("the affected reservation is shown for rescheduling", function (this: TableWorld) {
     assert.ok(this.deactivationPreviewCount > 0);
+});
+
+Given("an unknown table has a clarification task", async function (this: TableWorld) {
+    await setupTaskForTable(
+        this,
+        "UNKNOWN",
+        "CLARIFY_TABLE_STATUS",
+        "reservation-for-clarification",
+        "Clarify setup status before reservation",
+        "Unknown Window"
+    );
+});
+
+Given("a {word} table has a {word} task", async function (this: TableWorld, setupStatus: string, taskType: string) {
+    const normalizedTaskType = taskType.toUpperCase() as ReservationTaskType;
+    const normalizedStatus = setupStatus.toUpperCase() as TableSetupStatus;
+    await setupTaskForTable(
+        this,
+        normalizedStatus,
+        normalizedTaskType,
+        `reservation-for-${normalizedTaskType.toLowerCase()}`,
+        `${normalizedTaskType} is required before reservation`,
+        `${normalizedStatus} table`
+    );
+});
+
+When("clarification is completed before status change", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest, "A clarification task must be configured first");
+    try {
+        await this.service.completeTask(this.taskUnderTest.id);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.error = error;
+    }
+});
+
+Then("the clarification task is rejected while status is unknown", function (this: TableWorld) {
+    assert.ok(this.error, "Task completion should have been rejected");
+    assert.equal(this.error.message, "Cannot complete clarification task while table status is UNKNOWN");
+});
+
+When("the unknown table is marked as set up", async function (this: TableWorld) {
+    assert.ok(this.saved, "A table must be configured first");
+    await this.service.updateTable(this.saved.id, {
+        name: this.saved.name,
+        isActive: true,
+        setupStatus: "SET_UP",
+        reason: "Confirmed by staff"
+    });
+});
+
+When("clarification is completed after status change", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest, "A clarification task must be configured first");
+    this.error = undefined;
+    try {
+        await this.service.completeTask(this.taskUnderTest.id);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.error = error;
+    }
+});
+
+Then("the clarification task is completed", async function (this: TableWorld) {
+    assert.equal(this.error, undefined);
+    assert.ok(this.taskUnderTest, "A clarification task must be configured first");
+    const tasks = await this.service.listTasks();
+    const task = tasks.find(entry => entry.id === this.taskUnderTest?.id);
+    assert.ok(task, "Task must exist");
+    assert.equal(task.status, "DONE");
+});
+
+Given("a stored table has a preparation task", async function (this: TableWorld) {
+    await setupTaskForTable(
+        this,
+        "STORED",
+        "PREPARE_TABLE",
+        "reservation-for-preparation",
+        "Prepare table before reservation",
+        "Stored Window"
+    );
+});
+
+When("preparation is completed before status change", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest, "A preparation task must be configured first");
+    try {
+        await this.service.completeTask(this.taskUnderTest.id);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.error = error;
+    }
+});
+
+Then("the preparation task is rejected while table is not set up", function (this: TableWorld) {
+    assert.ok(this.error, "Task completion should have been rejected");
+    assert.equal(this.error.message, "Cannot complete preparation task while table status is not SET_UP");
+});
+
+When("the stored table is marked as set up", async function (this: TableWorld) {
+    assert.ok(this.saved, "A table must be configured first");
+    await this.service.updateTable(this.saved.id, {
+        name: this.saved.name,
+        isActive: true,
+        setupStatus: "SET_UP",
+        reason: "Prepared by service team"
+    });
+});
+
+When("preparation is completed after status change", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest, "A preparation task must be configured first");
+    this.error = undefined;
+    try {
+        await this.service.completeTask(this.taskUnderTest.id);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.error = error;
+    }
+});
+
+Then("the preparation task is completed", async function (this: TableWorld) {
+    assert.equal(this.error, undefined);
+    assert.ok(this.taskUnderTest, "A preparation task must be configured first");
+    const tasks = await this.service.listTasks();
+    const task = tasks.find(entry => entry.id === this.taskUnderTest?.id);
+    assert.ok(task, "Task must exist");
+    assert.equal(task.status, "DONE");
 });
 

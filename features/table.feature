@@ -24,3 +24,20 @@ Feature: Managing tables
     Given an active table has a future reservation
     When table deactivation is prepared
     Then the affected reservation is shown for rescheduling
+
+  Scenario: Clarification task can be completed only after unknown table status is resolved
+    Given a unknown table has a clarify_table_status task
+    When clarification is completed before status change
+    Then the clarification task is rejected while status is unknown
+    When the unknown table is marked as set up
+    And clarification is completed after status change
+    Then the clarification task is completed
+
+  Scenario: Preparation task can be completed only after table is set up
+    Given a stored table has a prepare_table task
+    When preparation is completed before status change
+    Then the preparation task is rejected while table is not set up
+    When the stored table is marked as set up
+    And preparation is completed after status change
+    Then the preparation task is completed
+

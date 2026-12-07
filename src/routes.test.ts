@@ -1,9 +1,18 @@
 import {Request, Response} from 'express';
-import {createAvailabilityRoute, createCalendarRoute, createReservationRoute} from "./routes";
+import {
+  changeTableStatusRoute,
+  completeTableTaskRoute,
+  createAvailabilityRoute,
+  createCalendarRoute,
+  createReservationRoute,
+  getTablesRoute,
+  getTableTasksRoute
+} from "./routes";
 import {FakeDatabase} from "./reservation/fake-database";
 import * as services from "./reservation/service-injection";
 import {InMemoryTableRepository} from "./table/table.repository";
 import {TableDto} from "./table/table";
+import {InMemoryReservationTaskRepository} from "./table/reservation.task.repository";
 
 function createResponse(): Response {
   return {
@@ -18,10 +27,14 @@ function createQueryRequest(query: Request['query']): Request {
 }
 
 describe('routes', () => {
+  let taskRepository: InMemoryReservationTaskRepository;
+
   beforeEach(() => {
     jest.spyOn(services, 'getReservationRepository').mockReturnValue(new FakeDatabase());
     const inMemoryTableRepository = new InMemoryTableRepository();
     jest.spyOn(services, 'getTableRepository').mockReturnValue(inMemoryTableRepository);
+    taskRepository = new InMemoryReservationTaskRepository();
+    jest.spyOn(services, 'getReservationTaskRepository').mockReturnValue(taskRepository);
     inMemoryTableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: 'Test Table', communityTable: false, shape: 'square', isActive: true, setupStatus: 'SET_UP'}));
   });
 
@@ -200,6 +213,76 @@ describe('routes', () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(JSON.stringify({error: "Missing required field 'from' or 'to'."}));
+    });
+  });
+
+  describe('table routes', () => {
+    test('lists tables', async () => {
+      const req = {} as Request;
+      const res = createResponse();
+
+      await getTablesRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.tables).toHaveLength(1);
+      expect(responseBody.tables[0].name).toBe('Test Table');
+    });
+
+    test('updates table status', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      const req = {
+        params: {tableId: table.id},
+        body: {name: table.name, isActive: true, reason: 'Prepared', tableStatus: 'SET_UP'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.table.setupStatus).toBe('SET_UP');
+    });
+
+    test('lists tasks in range and status', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      await taskRepository.create({
+        reservationId: 'reservation-1',
+        tableIds: [table.id],
+        taskType: 'PREPARE_TABLE',
+        reason: 'Prepare table',
+        dueAt: new Date('2030-01-15T12:00:00.000Z'),
+        createdBy: 'system'
+      });
+      const req = createQueryRequest({status: 'OPEN', from: '2030-01-15T11:00:00.000Z', to: '2030-01-15T13:00:00.000Z'});
+      const res = createResponse();
+
+      await getTableTasksRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.tasks).toHaveLength(1);
+      expect(responseBody.tasks[0].taskType).toBe('PREPARE_TABLE');
+    });
+
+    test('completes task', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      const task = await taskRepository.create({
+        reservationId: 'reservation-2',
+        tableIds: [table.id],
+        taskType: 'PREPARE_TABLE',
+        reason: 'Prepare table',
+        dueAt: new Date('2030-01-15T12:00:00.000Z'),
+        createdBy: 'system'
+      });
+      const req = {params: {taskId: task.id}} as unknown as Request;
+      const res = createResponse();
+
+      await completeTableTaskRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.task.status).toBe('DONE');
     });
   });
 });
