@@ -190,7 +190,7 @@ CREATE TABLE reservation_tables (
 #### API-Endpunkte
 
 - `GET /api/v1/zones/layout` – Liefert den Raumplan inklusive Tischkoordinaten und Kombinationsmöglichkeiten.
-- `POST /api/v1/reservations/availability` – Ermittelt freie Slots. Berücksichtigt:
+- `GET /api/v1/reservations/availability?at=...&quantity=...` – Ermittelt freie Slots. Berücksichtigt:
   - Einzeltische mit passender Kapazität (`capacity_min ≤ N ≤ capacity_max`).
   - Kombinierbare Tischcluster bei größeren Gruppen.
 - `POST /api/v1/reservations` – Erstellt eine Buchung unter Verwendung von DB-Transaktionssperren (`SELECT ... FOR UPDATE`), um Race-Conditions/Doppelbuchungen auszuschließen.

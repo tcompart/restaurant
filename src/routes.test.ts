@@ -99,7 +99,7 @@ describe('routes', () => {
       const at = new Date();
       at.setDate(at.getDate() + 1);
       at.setHours(12, 0, 0, 0);
-      const req = {body: {at: at.toISOString(), quantity: 4}} as Request;
+      const req = createQueryRequest({at: at.toISOString(), quantity: '4'});
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -112,7 +112,7 @@ describe('routes', () => {
       const at = new Date();
       at.setDate(at.getDate() + 1);
       at.setHours(12, 0, 0, 0);
-      const req = {body: {at: at.toISOString(), quantity: 11}} as Request;
+      const req = createQueryRequest({at: at.toISOString(), quantity: '11'});
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -122,12 +122,14 @@ describe('routes', () => {
     });
 
     test.each([
-      ['invalid date', {at: '2026-02-31T12:00:00.000Z', quantity: 2}],
+      ['invalid date', {at: '2026-02-31T12:00:00.000Z', quantity: '2'}],
       ['missing party size', {at: new Date().toISOString()}],
-      ['zero party size', {at: new Date().toISOString(), quantity: 0}],
-      ['fractional party size', {at: new Date().toISOString(), quantity: 1.5}]
-    ])('rejects availability request with %s', async (_description, body) => {
-      const req = {body} as Request;
+      ['zero party size', {at: new Date().toISOString(), quantity: '0'}],
+      ['fractional party size', {at: new Date().toISOString(), quantity: '1.5'}],
+      ['repeated at', {at: [new Date().toISOString(), new Date().toISOString()], quantity: '2'}],
+      ['repeated party size', {at: new Date().toISOString(), quantity: ['2', '4']}]
+    ])('rejects availability request with %s', async (_description, query) => {
+      const req = createQueryRequest(query);
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -137,7 +139,7 @@ describe('routes', () => {
     });
 
     test('reports a missing availability date explicitly', async () => {
-      const req = {body: {quantity: 2}} as Request;
+      const req = createQueryRequest({quantity: '2'});
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);

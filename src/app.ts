@@ -45,7 +45,7 @@ app.get('/', (_req: any, res: any) => {
 })
 
 app.post('/reservations', createReservationRoute());
-app.post('/reservations/availability', createAvailabilityRoute());
+app.get('/reservations/availability', createAvailabilityRoute());
 app.get('/reservations/calendar', createCalendarRoute());
 app.get('/reservations', getReservationsRoute());
 app.get('/tables', getTablesRoute());

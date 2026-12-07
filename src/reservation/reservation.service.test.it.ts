@@ -1,12 +1,12 @@
 import {ReservationImpl} from "./reservation.impl";
-import {PrismaClientKnownRequestError, PrismaClientValidationError} from "prisma/prisma-client/runtime/library";
 import {DatabaseReservationRepository} from "./databaseReservationRepository";
 import {ReservationDTO} from "./reservation.dto";
 import {ReservationController} from "./reservation.ctlr";
 import {TooManyReservationError} from "./errorHandling";
 import {DatabaseTableRepository} from "../table/table.repository";
 import {TableDto} from "../table/table";
-import {PrismaClient} from "@prisma/client";
+import {createPrismaClient} from "../prisma/client";
+import {Prisma} from "@prisma/client";
 
 // simple regexp expression to test if a string is a valid UUID
 const validate = (uuid: string): boolean => {
@@ -17,9 +17,9 @@ describe('reservation', () => {
 
     describe('repository', () => {
 
-        const repository = new DatabaseReservationRepository();
-        const tableRepository = new DatabaseTableRepository();
-        const prisma = new PrismaClient();
+        const prisma = createPrismaClient();
+        const repository = new DatabaseReservationRepository(prisma);
+        const tableRepository = new DatabaseTableRepository(prisma);
 
         beforeEach(async () => {
             await repository.deleteAll();
@@ -29,11 +29,10 @@ describe('reservation', () => {
 
         afterAll(async () => {
             await prisma.$disconnect();
-            await tableRepository.disconnect();
         });
 
         test('create something unusable', async () => {
-            await expect(repository.create(null as unknown as ReservationDTO)).rejects.toMatchObject({} as PrismaClientValidationError);
+            await expect(repository.create(null as unknown as ReservationDTO)).rejects.toMatchObject({} as Prisma.PrismaClientValidationError);
         });
 
         test('create and delete entry', async () => {
@@ -42,7 +41,7 @@ describe('reservation', () => {
            expect(taskPromise.id).not.toBeNull();
            await expect(repository.delete(taskPromise.id!)).resolves.toMatchObject({id: taskPromise.id});
            expect(validate(taskPromise.id!)).toBe(true);
-           await expect(repository.delete(taskPromise.id!)).rejects.toMatchObject({} as PrismaClientKnownRequestError);
+           await expect(repository.delete(taskPromise.id!)).rejects.toMatchObject({} as Prisma.PrismaClientKnownRequestError);
        });
 
        test('create multiple and find one', async () => {

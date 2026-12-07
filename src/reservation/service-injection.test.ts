@@ -29,11 +29,15 @@ describe('service-injection', () => {
     }
   });
 
-  test('uses the database repository in PROD', () => {
+  test('uses the database repository in PROD', async () => {
     const previousEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'PROD';
     try {
-      expect(getReservationRepository()).toBeInstanceOf(DatabaseReservationRepository);
+      const repository = getReservationRepository();
+      expect(repository).toBeInstanceOf(DatabaseReservationRepository);
+      if (repository instanceof DatabaseReservationRepository) {
+        await repository.disconnect();
+      }
     } finally {
       if (previousEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = previousEnv;

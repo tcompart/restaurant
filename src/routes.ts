@@ -42,24 +42,22 @@ export function createReservationRoute() {
 
 export function createAvailabilityRoute() {
     return (req: Request, res: Response) => {
-        const request = req.body ?? {};
-        if (request.at) {
-            return getReservationController().checkAvailability(request.at, request.quantity)
+        const {at, quantity} = req.query;
+        if (at === undefined) {
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(400);
+            return res.send(JSON.stringify({error: "Missing required field 'at'."}));
+        }
+        if (typeof at !== 'string' || typeof quantity !== 'string' || !/^\d+$/.test(quantity)) {
+            return new ErrorHandling(res).onRejected(new BadRequest("Invalid availability query", "400"));
+        }
+        return getReservationController().checkAvailability(at, Number(quantity))
                 .then(available => {
                     res.setHeader('Content-Type', 'application/json;charset=utf-8');
                     res.status(200);
                     res.send(JSON.stringify({available}));
                 })
                 .catch(new ErrorHandling(res).onRejected);
-        } else if (request.at === undefined) {
-            res.setHeader('Content-Type', 'application/json;charset=utf-8');
-            res.status(400);
-            res.send(JSON.stringify({error: "Missing required field 'at'."}));
-        } else {
-            res.setHeader('Content-Type', 'application/json;charset=utf-8');
-            res.status(400);
-            res.send(JSON.stringify({error: "Invalid request body."}));
-        }
     };
 }
 

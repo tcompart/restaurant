@@ -3,7 +3,7 @@ import {BadRequest} from "./errorHandling";
 
 const findMany = jest.fn();
 
-jest.mock('.prisma/client', () => ({
+jest.mock('@prisma/client', () => ({
     PrismaClient: jest.fn().mockImplementation(() => ({
         reservation: {findMany: (...args: unknown[]) => findMany(...args)}
     }))

@@ -1,6 +1,7 @@
 import Table, {TableEntity} from "./table";
-import {PrismaClient, TableSetupStatus} from "@prisma/client";
+import {TableSetupStatus} from "@prisma/client";
 import * as crypto from "node:crypto";
+import {createPrismaClient} from "../prisma/client";
 
 const ACTIVE_TABLE_STATUSES = new Set<TableSetupStatus>([
     TableSetupStatus.SET_UP,
@@ -90,7 +91,7 @@ function tableData(table: Table) {
 
 export class DatabaseTableRepository implements TableRepository {
 
-    constructor(private readonly prisma = new PrismaClient()) {}
+    constructor(private readonly prisma = createPrismaClient()) {}
 
     async disconnect(): Promise<void> {
         await this.prisma.$disconnect();

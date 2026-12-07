@@ -91,9 +91,11 @@ describe('Restaurant', () => {
     at.setDate(at.getDate() + 1);
     at.setHours(12, 0, 0, 0);
 
-    await expect(axios.post('http://127.0.0.1:3000/reservations/availability', {
-      at: at.toISOString(),
-      quantity: 4
+    await expect(axios.get('http://127.0.0.1:3000/reservations/availability', {
+      params: {
+        at: at.toISOString(),
+        quantity: 4
+      }
     })).resolves.toMatchObject({
       status: 200,
       data: {available: true}
@@ -150,8 +152,8 @@ describe('Restaurant', () => {
         .expect(201);
 
       await request(app)
-        .post('/reservations/availability')
-        .send({at: at.toISOString(), quantity: 1})
+        .get('/reservations/availability')
+        .query({at: at.toISOString(), quantity: '1'})
         .expect(200)
         .expect({available: false});
 

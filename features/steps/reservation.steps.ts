@@ -1,4 +1,4 @@
-import {Given, Then, When, World} from "@cucumber/cucumber";
+import {After, Given, Then, When, World} from "@cucumber/cucumber";
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
@@ -11,6 +11,7 @@ import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {DatabaseReservationRepository} from "../../src/reservation/databaseReservationRepository";
 import {PrismaClient} from "@prisma/client";
 import {DatabaseTableRepository, InMemoryTableRepository} from "../../src/table/table.repository";
+import {createPrismaClient} from "../../src/prisma/client";
 
 dayjs.extend(duration);
 
@@ -185,10 +186,10 @@ Then("the calendar does not contain the time {int}:{int}", function (this: World
 });
 
 Given("an empty reservation database", async function (this: World) {
-    const repository = new DatabaseReservationRepository();
-    const tableRepository = new DatabaseTableRepository();
+    const prisma = createPrismaClient();
+    const repository = new DatabaseReservationRepository(prisma);
+    const tableRepository = new DatabaseTableRepository(prisma);
     const controller = new ReservationController(repository, tableRepository);
-    const prisma = new PrismaClient();
 
     await repository.deleteAll();
     await tableRepository.deleteAll();
@@ -210,6 +211,13 @@ Given("an empty reservation database", async function (this: World) {
             acceptedReservationIds: [],
         }
     });
+});
+
+After(async function (this: World) {
+    const scenario = scenarios.get(this);
+    if (scenario?.db) {
+        await scenario.db.prisma.$disconnect();
+    }
 });
 
 Given("the database contains a regular table for {int} people", async function (this: World, capacity: number) {

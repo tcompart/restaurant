@@ -1,14 +1,14 @@
-import {PrismaClient} from ".prisma/client";
 import {TableDto} from "./table";
 import {DatabaseTableRepository} from "./table.repository";
 import TableInitializationService from "./table.initialization.service";
+import {createPrismaClient} from "../prisma/client";
 
 // This suite deletes the inventory in the explicitly supplied test database.
 const databaseUrl = process.env.TABLE_INITIALIZATION_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
 describeDatabase("database table inventory initialization", () => {
-    const prisma = new PrismaClient({datasourceUrl: databaseUrl});
+    const prisma = createPrismaClient(databaseUrl);
     const repository = new DatabaseTableRepository(prisma);
     const service = new TableInitializationService(repository);
 

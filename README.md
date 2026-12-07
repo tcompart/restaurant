@@ -58,9 +58,9 @@ when the server restarts. Each server process has its own separate data.
 
 ## Reservation availability
 
-* `POST /reservations/availability` checks whether a party can be seated without
-  creating a reservation. Send `at` as a date/time string and `quantity` as a
-  positive integer, for example `{"at":"2026-11-20T12:00:00.000Z","quantity":4}`.
+* `GET /reservations/availability?at=2026-11-20T12%3A00%3A00.000Z&quantity=4`
+  checks whether a party can be seated without creating a reservation.
+  `at` must be a date/time string and `quantity` a positive integer.
 * A successful check returns `{"available":true}` or `{"available":false}`.
   Invalid request data returns `400 Bad request.`
 * `GET /reservations/calendar?from=2026-11-25T12%3A00%3A00.000Z&to=2026-11-25T14%3A00%3A00.000Z&quantity=4`
@@ -89,9 +89,9 @@ when the server restarts. Each server process has its own separate data.
     }
     ```
   * Success: `201` with `{"msg":"Reservation accepted."}`.
-* `POST /reservations/availability`
+* `GET /reservations/availability?at=...&quantity=...`
   * Checks if a party can be seated for `at`.
-  * Example body: `{"at":"2030-01-15T12:00:00.000Z","quantity":4}`.
+  * Uses query parameters `at` and `quantity`.
   * Success: `200` with `{"available":true}` or `{"available":false}`.
 * `GET /reservations/calendar?from=...&to=...&quantity=...`
   * Returns seatable slots as ISO timestamps.

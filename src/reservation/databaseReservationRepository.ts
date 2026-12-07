@@ -4,13 +4,18 @@ import {Identifiable} from "./reservation.impl";
 import {Reservation} from "./reservation";
 import {BadRequest, UnexpectedError} from "./errorHandling";
 import {randomUUID} from "node:crypto";
-
-const prisma = new PrismaClient()
+import {createPrismaClient} from "../prisma/client";
 
 export class DatabaseReservationRepository implements ReservationRepository {
+    constructor(private readonly prisma: PrismaClient = createPrismaClient()) {}
+
+    async disconnect(): Promise<void> {
+        await this.prisma.$disconnect();
+    }
+
     async create(reservation: Reservation): Promise<Identifiable> {
         const tableCreates = (reservation.tables ?? []).map(t => ({tableId: t.tableId}));
-        const created = await prisma.reservation.create({
+        const created = await this.prisma.reservation.create({
             data: {
                 id: reservation.id ?? randomUUID(),
                 at: new Date(reservation.at),
@@ -30,7 +35,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
     }
 
     async reserveAtomically(tableIds: {tableId: string}[], at: Date, decide: (existing: Reservation[]) => Reservation | null) {
-        return prisma.$transaction(async tx => {
+        return this.prisma.$transaction(async tx => {
             const tableIdValues = tableIds.map(t => t.tableId);
             // noinspection SqlResolve
             await tx.$queryRaw(
@@ -70,7 +75,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
             start.setHours(0, 0, 0, 0);
             end.setHours(23, 59, 59, 999);
         }
-        return (await prisma.reservation.findMany({
+        return (await this.prisma.reservation.findMany({
             where: {
                 at: {
                     lte: end,
@@ -83,7 +88,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
 
     async deleteAll(): Promise<number | null> {
         try {
-            const result = await prisma.reservation.deleteMany();
+            const result = await this.prisma.reservation.deleteMany();
             return result.count;
         } catch (e) {
             throw new UnexpectedError("Record to delete does not exist.", e as Error);
@@ -92,7 +97,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
 
     async delete(id: string): Promise<Identifiable | null> {
         try {
-            return await prisma.reservation.delete({
+            return await this.prisma.reservation.delete({
                 where: {
                     id: id
                 }
