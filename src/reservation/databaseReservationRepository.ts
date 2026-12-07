@@ -1,4 +1,4 @@
-import {PrismaClient} from '@prisma/client'
+import {PrismaClient, Prisma} from '@prisma/client'
 import {ReservationRepository} from "./reservationRepository";
 import {Identifiable} from "./reservation.impl";
 import {Reservation} from "./reservation";
@@ -29,12 +29,16 @@ export class DatabaseReservationRepository implements ReservationRepository {
         });
     }
 
-    async reserveAtomically(tableId: string, at: Date, decide: (existing: Reservation[]) => Reservation | null) {
+    async reserveAtomically(tableIds: {tableId: string}[], at: Date, decide: (existing: Reservation[]) => Reservation | null) {
         return prisma.$transaction(async tx => {
-            await tx.$queryRaw`SELECT id FROM "Table" WHERE id = ${tableId} FOR UPDATE`;
+            const tableIdValues = tableIds.map(t => t.tableId);
+            // noinspection SqlResolve
+            await tx.$queryRaw(
+                Prisma.sql`SELECT id FROM "Table" WHERE id IN (${Prisma.join(tableIdValues)}) FOR UPDATE`
+            );
 
             const existing = (await tx.reservation.findMany({
-                where: {at, tables: {some: {tableId}}},
+                where: {at, tables: {some: {tableId: {in: tableIdValues}}}},
                 include: {tables: true},
             })).map(this.toReservationWithTableLinks);
 
@@ -49,7 +53,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
                     email: reservation.email,
                     quantity: reservation.quantity,
                     createdAt: new Date(),
-                    tables: {create: {tableId}},
+                    tables: {create: tableIds.map(tableId => ({tableId: tableId.tableId}))},
                 },
             });
             return true;

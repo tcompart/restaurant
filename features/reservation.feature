@@ -37,6 +37,43 @@ Feature: Reservations and available seats
     Then the reservation is accepted
     And there are 2 saved reservations
 
+  Scenario: Inactive tables are excluded from seating
+    Given there is an inactive regular table for 4 people
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is rejected because there are no seats available
+    And the saved reservation count is 0
+
+  Scenario: Stored tables are considered for seating
+    Given there is a regular table for 4 people with setup status "STORED"
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is accepted
+    And there are 1 saved reservations
+
+  Scenario: Broken tables are excluded from seating
+    Given there is a regular table for 4 people with setup status "BROKEN"
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is rejected because there are no seats available
+    And the saved reservation count is 0
+
+  Scenario: Missing tables are excluded from seating
+    Given there is a regular table for 4 people with setup status "MISSING"
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is rejected because there are no seats available
+    And the saved reservation count is 0
+
+  Scenario: Availability and booking are consistent for a broken table
+    Given there is a regular table for 4 people with setup status "BROKEN"
+    When availability is checked for 2 people at 12:00
+    Then availability is false
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is rejected because there are no seats available
+
+  Scenario: Large groups can be seated using table combinations
+    Given there are 3 regular tables for 2 people
+    When another reservation for 6 people at 12:00 is requested
+    Then the reservation is accepted
+    And there are 1 saved reservations
+
   Scenario: The calendar accounts for times that are already occupied
     Given there is a regular table for 4 people
     And a reservation for 4 people at 12:00

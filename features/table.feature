@@ -20,7 +20,6 @@ Feature: Managing tables
       | Window | 0   | 4   | Table must have at least one seat                      |
       | Window | 4   | 2   | Table max capacity cannot be less than min capacity    |
 
-  @planned
   Scenario: Deactivate a table with a future reservation
     Given an active table has a future reservation
     When table deactivation is prepared

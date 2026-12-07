@@ -65,5 +65,19 @@ describe('ReservationService', () => {
             const reservation = new ReservationImpl('2023-03-11 19:00', someEmail, someName, 5);
             await expect(reservationService.applyReservation(reservation)).rejects.toThrow(TooManyReservationError);
         });
+
+        it('should persist only the selected table assignment for a reservation', async () => {
+            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 2, name: "Small", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "small"}));
+            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Large", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "large"}));
+
+            const reservation = new ReservationImpl('2023-03-12 19:00', 'single-table@test.com', someName, 2);
+            await reservationService.applyReservation(reservation);
+
+            const storedReservations = await reservationDatabase.read(new Date('2023-03-12 19:00'));
+            const stored = storedReservations.find(entry => entry.email === 'single-table@test.com');
+
+            expect(stored).toBeDefined();
+            expect(stored?.tables).toEqual([{tableId: 'small'}]);
+        });
     });
 })

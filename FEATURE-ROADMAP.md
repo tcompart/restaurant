@@ -18,6 +18,67 @@ Ziel dieser Phase ist es, den Tischreservierungs- und Platzierungsprozess vollst
 
 ### 1.2 Tisch-Modellierung & Kapazitätsoptimierung (Architektur-Entscheidung)
 
+#### 1.2.1 Reservierungslogik stabilisieren.
+
+- Bei der Auswertung möglicher Tische dürfen nur **aktive Tische** berücksichtigt werden (`is_active = true`).
+- Der Tischstatus (`setupStatus`) muss in der Verfügbarkeitsprüfung berücksichtigt werden.
+- `BROKEN` und `MISSING` sind nicht buchbar.
+- `STORED` gilt als verfügbar, kann aber operative Vorbereitung auslösen (Aufbau vor Termin).
+- Ziel ist, dass diese Regeln sowohl in der Buchungsentscheidung als auch in der Verfügbarkeitsabfrage konsistent gelten.
+
+#### 1.2.2 Operative Vorbereitung unterstützen.
+
+- Hinweis-/Task-Mechanismus für Personal bei `STORED` (z. B. „Tisch bis Reservierungszeit aufstellen“).
+- Späterer Ausbau zu TaskBoard/Notizen für Schichtübergaben und Team-Kommunikation.
+
+#### 1.2.3 Tischkombinationen (`TableCombination`) inkl. Vorbereitungsaufgaben beim Zusammenstellen mehrerer Tische.
+
+#### 1.2.4 Event-Katalog fuer `TableStatusHistory` (MVP)
+
+Die Historie wird als Event-Stream pro Tisch gefuehrt. Der aktuelle Zustand eines Tisches ist eine Projektion aus den Events (chronologisch nach Version pro `tableId`).
+
+**MVP Event Types (stabil und aggregierbar):**
+
+- `TABLE_ACTIVATED`
+- `TABLE_DEACTIVATED`
+- `TABLE_SETUP_STATUS_CHANGED`
+
+**MVP Reason Codes (aggregierbar):**
+
+- `UNKNOWN`
+- `MANUAL_UPDATE`
+- `BROKEN`
+- `MISSING`
+- `RENOVATION`
+- `SEASONAL_STORAGE`
+- `RESTORED`
+
+**Event-Felder pro Historieneintrag:**
+
+- `id`
+- `tableId`
+- `eventType`
+- `reasonCode`
+- `version` (monoton pro `tableId`)
+- `occurredAt` (fachlicher Zeitpunkt)
+- `createdAt` (technischer Schreibzeitpunkt)
+- `createdBy`
+- `payload` (JSON fuer zusaetzliche Details)
+
+**Beispiel-Payloads (MVP):**
+
+- `TABLE_DEACTIVATED`:
+  - `{ "isActive": false, "note": "Safety issue observed" }`
+- `TABLE_SETUP_STATUS_CHANGED`:
+  - `{ "from": "SET_UP", "to": "BROKEN", "note": "Leg unstable" }`
+  - `{ "from": "SET_UP", "to": "STORED", "note": "Moved to storage after service" }`
+
+**Regel fuer Kombinationen / Aufloesung:**
+
+- Das Kombinieren/Aufloesen wird pro beteiligtem Tisch ueber `TABLE_SETUP_STATUS_CHANGED` abgebildet, falls sich der setupStatus aendert.
+- Beispiel Aufloesung: Ein Teil der Tische bleibt `SET_UP`, andere wechseln nach `STORED`.
+- Spaeter koennen optionale Gruppen-Events (`TABLE_COMBINATION_CREATED`, `TABLE_COMBINATION_RELEASED`) ergaenzt werden; fuer das MVP sind sie nicht erforderlich.
+
 #### Das Grundproblem: Feste 4er-Tische vs. Realität
 
 Startet man mit rein statischen 4-Personen-Tischen, entsteht ein massives Effizienzproblem:

@@ -86,9 +86,44 @@ export default class MaitreDeSalle {
         const overlappingReservations = existingReservations
             .filter(reservation => candidateSeating.overlaps(reservation, this.seatingDuration));
 
-        return tables
+        const remainingTablesAfterSingle = tables
             .filter(table => this.canSeatOnTable(table, candidateSeating, overlappingReservations))
             .sort((a, b) => a.maxCapacity - b.maxCapacity);
+
+        if (remainingTablesAfterSingle.length > 0) {
+            return [remainingTablesAfterSingle[0]];
+        }
+        return this.findMultipleAvailableTables(tables, overlappingReservations, quantity);
+    }
+
+    private findMultipleAvailableTables(tables: Table[], overlappingReservations: Reservation[], requiredMinimum: number) {
+        const minimumTables: Table[] = [];
+        let capacity = 0;
+        const remainingTables = [...tables]
+            .sort((a, b) => this.getAvailableCapacityOnTable(b, overlappingReservations) - this.getAvailableCapacityOnTable(a, overlappingReservations));
+        capacity = this.findRemainingCapacity(remainingTables, minimumTables, overlappingReservations, capacity, requiredMinimum);
+
+        return capacity >= requiredMinimum ? minimumTables : [];
+    }
+
+    private findRemainingCapacity(sorted: Table[], result: Table[], overlappingReservations: Reservation[], capacity: number, quantity: number) {
+        for (const table of sorted) {
+            if (!this.isCompatible(table, result)) {
+                continue;
+            }
+
+            const availableCapacity = this.getAvailableCapacityOnTable(table, overlappingReservations);
+            if (availableCapacity <= 0) {
+                continue;
+            }
+
+            result.push(table);
+            capacity += availableCapacity;
+            if (capacity >= quantity) {
+                break;
+            }
+        }
+        return capacity;
     }
 
     private canAccommodate(checkAt: Date, seatingAt: Date | string, existingReservations: Reservation[], quantity: number): boolean {
@@ -101,9 +136,6 @@ export default class MaitreDeSalle {
         }
 
         const seating = new Seating({at: seatingAt, quantity}, this.seatingDuration);
-        if (existingReservations.length == 0) {
-            return this.tables.some(table => table.fits(seating));
-        }
         const relevantReservations = existingReservations
             .filter(reservation => seating.overlaps(reservation, this.seatingDuration));
 
@@ -112,14 +144,30 @@ export default class MaitreDeSalle {
             return this.findAvailableTables(seatingAt, quantity, relevantReservations, this.tables).length > 0;
         }
 
-        const tables = this.allocate(relevantReservations, this.tables);
-        return tables.some(table => table.fits(seating));
+        const remainingTables = this.allocate(relevantReservations, this.tables);
+        return this.findAvailableTables(seatingAt, quantity, [], remainingTables).length > 0;
     }
 
     private isInvalidReservationRequest(now: Date): boolean {
         return this.tables.length == 0 ||
             dayjs(now).isBefore(this.opens.atDate(now).toDate()) ||
             dayjs(now).isAfter(this.lastSeating.atDate(now).toDate());
+    }
+
+    private getAvailableCapacityOnTable(table: Table, overlappingReservations: Reservation[]): number {
+        const reservationsForTable = overlappingReservations
+            .filter(reservation => this.reservationUsesTable(reservation, table.id));
+
+        if (reservationsForTable.length === 0) {
+            return table.maxCapacity;
+        }
+
+        if (!table.isCommunityTable) {
+            return 0;
+        }
+
+        const occupiedSeats = reservationsForTable.reduce((sum, reservation) => sum + reservation.quantity, 0);
+        return Math.max(0, table.maxCapacity - occupiedSeats);
     }
 
     private canSeatOnTable(table: Table, candidateSeating: Seating, overlappingReservations: Reservation[]): boolean {
@@ -148,5 +196,19 @@ export default class MaitreDeSalle {
         }
 
         return reservation.tables.some(tableRef => tableRef.tableId === tableId);
+    }
+
+    private isCompatible(table: Table, selected: Table[]): boolean {
+        if (selected.some(s => s.id === table.id)) return false; // kein Duplikat
+        if (selected.length === 0) return true;
+
+        const selectedHasCommunity = selected.some(s => s.isCommunityTable);
+
+        // Empfehlung: Community nicht mit anderen Tischen mischen
+        if (table.isCommunityTable) return false;
+        if (selectedHasCommunity) return false;
+
+        // Standard + Standard erlaubt
+        return true;
     }
 }

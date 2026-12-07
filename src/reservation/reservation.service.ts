@@ -58,14 +58,15 @@ export default class ReservationService {
         }
 
         const seating = new Seating(reservation, this.getSeatingDuration());
-        await this.reserve(selectedTable, seating, reservation.at);
+        await this.reserve(availableTables, seating, reservation.at);
         return reservation;
     }
 
-    async reserve(table: Table & {id: string}, seating: Seating, at: Date): Promise<void> {
+    async reserve(remainingTables: Table[] & {id: string}[], seating: Seating, at: Date): Promise<void> {
         const maitreDeSalle = await this.getMaitreDeSalle();
+        const tableIds = (remainingTables).map(table => ({tableId: table.id}));
         const decidingFunction = (existing: Reservation[]) => {
-            const availableTables = maitreDeSalle.findAvailableTables(at, seating.quantity, existing, [table]);
+            const availableTables = maitreDeSalle.findAvailableTables(at, seating.quantity, existing, remainingTables);
             if (availableTables.length === 0) {
                 return null;
             }
@@ -76,16 +77,16 @@ export default class ReservationService {
                 email: reservation.email,
                 name: reservation.name,
                 quantity: reservation.quantity,
-                tables: [{ tableId: table.id }]
+                tables: tableIds
             };
         };
-        const ok = await this._repository.reserveAtomically(table.id, at, decidingFunction);
+        const ok = await this._repository.reserveAtomically(tableIds, at, decidingFunction);
 
-        if (!ok) throw new TableNotAvailableError(`Table ${table.name} is for ${seating.quantity} people not available at ${at.toISOString()}`);
+        if (!ok) throw new TableNotAvailableError(`Unable to find table(s) for ${seating.quantity} people at ${at.toISOString()}`);
     }
 
     private async getMaitreDeSalle(): Promise<MaitreDeSalle> {
-        const tables = await this._tableRepository.getAll();
+        const tables = await this._tableRepository.getActiveAndAvailableTables();
         return new MaitreDeSalle(
             this._configuration.opens,
             this._configuration.lastSeating,

@@ -5,11 +5,13 @@ import {TimeOfDay} from "../reservation/timeOfDay";
 import {TableDto, TableEntity} from "./table";
 import {TableRepository} from "./table.repository";
 import TableService from "./table.service";
+import {ReservationRepository} from "../reservation/reservationRepository";
 
 dayjs.extend(duration);
 
 describe("TableService", () => {
     let repository: jest.Mocked<TableRepository>;
+    let reservations: jest.Mocked<ReservationRepository>;
     let service: TableService;
 
     beforeEach(() => {
@@ -18,7 +20,14 @@ describe("TableService", () => {
             getAll: jest.fn(),
             getById: jest.fn(),
             deleteAll: jest.fn(),
-            createMany: jest.fn()
+            createMany: jest.fn(),
+            getActiveAndAvailableTables: jest.fn()
+        };
+        reservations = {
+            create: jest.fn(),
+            reserveAtomically: jest.fn(),
+            read: jest.fn(),
+            delete: jest.fn()
         };
         const configuration: Configuration = {
             tables: [],
@@ -26,7 +35,7 @@ describe("TableService", () => {
             lastSeating: new TimeOfDay(20, 30),
             seatingDuration: dayjs.duration({minutes: 100})
         };
-        service = new TableService(repository, configuration);
+        service = new TableService(repository, configuration, reservations);
     });
 
     test("saves a valid table and returns the repository result", async () => {
@@ -54,7 +63,7 @@ describe("TableService", () => {
         const tables = [new TableEntity(1, 2, "Tisch", false, "round", true, "SET_UP")];
         repository.getAll.mockResolvedValue(tables);
 
-        await expect(service.getTables()).resolves.toBe(tables);
+        await expect(service.getAllTables()).resolves.toBe(tables);
         expect(repository.getAll).toHaveBeenCalledTimes(1);
     });
 
@@ -69,7 +78,71 @@ describe("TableService", () => {
         const failure = new Error("Database unavailable");
         repository.getAll.mockRejectedValue(failure);
 
-        await expect(service.getTables()).rejects.toBe(failure);
+        await expect(service.getAllTables()).rejects.toBe(failure);
+    });
+
+    test("updates table with known setup status", async () => {
+        const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
+        table.id = "table-1";
+        repository.getById.mockResolvedValue(table);
+        repository.upsert.mockResolvedValue(table);
+
+        await service.updateTable("table-1", {
+            name: "Tisch 7",
+            isActive: true,
+            setupStatus: "BROKEN",
+            reason: "test"
+        });
+
+        expect(repository.upsert).toHaveBeenCalledTimes(1);
+        expect(repository.upsert).toHaveBeenCalledWith(expect.objectContaining({
+            id: "table-1",
+            name: "Tisch 7",
+            isActive: true,
+            setupStatus: "BROKEN"
+        }));
+    });
+
+    test("rejects table update with unknown setup status", async () => {
+        const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
+        table.id = "table-1";
+        repository.getById.mockResolvedValue(table);
+
+        await expect(service.updateTable("table-1", {
+            name: "Tisch 7",
+            isActive: true,
+            setupStatus: "INVALID_STATUS",
+            reason: "test"
+        })).rejects.toThrow("Unsupported table setup status: INVALID_STATUS");
+
+        expect(repository.upsert).not.toHaveBeenCalled();
+    });
+
+    test("previews affected reservations for deactivation", async () => {
+        const tableId = "table-1";
+        repository.getById.mockImplementation(async (id: string) => {
+            if (id !== tableId) return null;
+            const table = new TableEntity(2, 4, "Window", false, "square", true, "SET_UP");
+            table.id = tableId;
+            return table;
+        });
+        reservations.read.mockResolvedValue([
+            {id: "r1", at: new Date("2030-01-15T12:00:00.000Z"), email: "a@example.com", name: "A", quantity: 2, tables: [{tableId}]},
+            {id: "r2", at: new Date("2030-01-15T13:00:00.000Z"), email: "b@example.com", name: "B", quantity: 2, tables: [{tableId: "other"}]}
+        ]);
+
+        const result = await service.prepareDeactivation(tableId, new Date("2030-01-15T00:00:00.000Z"));
+
+        expect(result.tableId).toBe(tableId);
+        expect(result.affectedReservations).toHaveLength(1);
+        expect(result.affectedReservations[0]).toMatchObject({reservationId: "r1", name: "A", quantity: 2});
+    });
+
+    test("rejects deactivation preview for unknown table", async () => {
+        repository.getById.mockResolvedValue(null);
+
+        await expect(service.prepareDeactivation("unknown")).rejects.toThrow("Table unknown not found");
+        expect(reservations.read).not.toHaveBeenCalled();
     });
 
 });

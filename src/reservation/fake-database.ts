@@ -23,6 +23,11 @@ export class FakeDatabase extends Array<ReservationImpl> implements ReservationR
     return this.filter(r => new Date(r.at).toDateString() === at.toDateString());
   }
 
+  getById(id: string): Reservation | null {
+    const reservation = this.find(r => r.id === id);
+    return reservation || null;
+  }
+
   removeElementWithId = (value: string): Identifiable | null => {
     for (let i = 0; i < this.length; i++) {
       if (this[i].id === value) {
@@ -36,13 +41,13 @@ export class FakeDatabase extends Array<ReservationImpl> implements ReservationR
     return Promise.resolve(this.removeElementWithId(id));
   }
 
-  reserveAtomically(tableId: string, at: Date, decide: (existing: Reservation[]) => (Reservation | null)): Promise<boolean> {
+  reserveAtomically(tableIds: {tableId: string}[], at: Date, decide: (existing: Reservation[]) => (Reservation | null)): Promise<boolean> {
     const existing = this.filter(
-        r => r.tables && r.tables.some(t => t.tableId === tableId) && r.at.getTime() === at.getTime()
+        r => r.tables && r.tables.some(t => tableIds.map(t => t.tableId).includes(t.tableId)) && r.at.getTime() === at.getTime()
     ).map(r => new ReservationDTO(r.at.toISOString(), r.email, r.name, r.quantity, r.tables));
     const reservation = decide(existing);
     if (!reservation) return Promise.resolve(false);
-    this.push(new ReservationImpl(reservation.at, reservation.email, reservation.name, reservation.quantity, [{tableId}]));
+    this.push(new ReservationImpl(reservation.at, reservation.email, reservation.name, reservation.quantity, tableIds.map(tableId => ({tableId: tableId.tableId}))));
     return Promise.resolve(true);
   }
 

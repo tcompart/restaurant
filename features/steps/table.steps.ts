@@ -6,15 +6,19 @@ import {Default} from "../../src/reservation/configuration";
 import {InMemoryTableRepository} from "../../src/table/table.repository";
 import TableService from "../../src/table/table.service";
 import Table, {TableDto} from "../../src/table/table";
+import {FakeDatabase} from "../../src/reservation/fake-database";
+import {ReservationDTO} from "../../src/reservation/reservation.dto";
 
 dayjs.extend(duration);
 
 class TableWorld extends World {
-    readonly repository = new InMemoryTableRepository();
-    readonly service = new TableService(this.repository, new Default());
+    readonly tableRepository = new InMemoryTableRepository();
+    readonly reservationRepository = new FakeDatabase();
+    readonly service = new TableService(this.tableRepository, new Default(), this.reservationRepository);
     table?: TableDto;
     saved?: Table;
     error?: Error;
+    deactivationPreviewCount = 0;
 }
 
 setWorldConstructor(TableWorld);
@@ -37,7 +41,7 @@ When("the table is saved", async function (this: TableWorld) {
 Then("the table is included in the table inventory with its capacity", async function (this: TableWorld) {
     assert.ifError(this.error);
     assert.ok(this.table);
-    const tables = await this.service.getTables();
+    const tables = await this.service.getAllTables();
     assert.equal(tables.length, 1);
     const saved = tables[0];
     this.saved = saved;
@@ -59,5 +63,36 @@ Then("the table is rejected with the error message {string}",
     });
 
 Then("the table inventory remains empty", async function (this: TableWorld) {
-    assert.equal((await this.service.getTables()).length, 0);
+    assert.equal((await this.service.getAllTables()).length, 0);
 });
+
+Given("an active table has a future reservation", async function (this: TableWorld) {
+    const savedTable = await this.service.saveTable(
+        new TableDto({
+            minCapacity: 2,
+            maxCapacity: 4,
+            name: "Window",
+            communityTable: false,
+            shape: "square",
+            isActive: true,
+            setupStatus: "SET_UP"
+        })
+    );
+    this.saved = savedTable;
+
+    const futureAt = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
+    await this.reservationRepository.create(
+        new ReservationDTO(futureAt, "future@example.com", "Future Guest", 2, [{tableId: savedTable.id}])
+    );
+});
+
+When("table deactivation is prepared", async function (this: TableWorld) {
+    assert.ok(this.saved, "A table with reservation must be configured first");
+    const preview = await this.service.prepareDeactivation(this.saved.id);
+    this.deactivationPreviewCount = preview.affectedReservations.length;
+});
+
+Then("the affected reservation is shown for rescheduling", function (this: TableWorld) {
+    assert.ok(this.deactivationPreviewCount > 0);
+});
+

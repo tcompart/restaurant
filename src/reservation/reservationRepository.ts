@@ -4,7 +4,7 @@ import {Reservation} from "./reservation";
 export interface ReservationRepository {
     create(reservation: Reservation): Promise<Identifiable>
 
-    reserveAtomically(tableId: string, at: Date, decide: (existing: Reservation[]) => Reservation | null): Promise<boolean>;
+    reserveAtomically(tableIds: {tableId: string}[], at: Date, decide: (existing: Reservation[]) => Reservation | null): Promise<boolean>;
 
     read(at: Date): Promise<Reservation[]>;
 

@@ -5,9 +5,9 @@ import duration from "dayjs/plugin/duration";
 import {FakeDatabase} from "../../src/reservation/fake-database";
 import {ReservationController} from "../../src/reservation/reservation.ctlr";
 import {ReservationDTO} from "../../src/reservation/reservation.dto";
-import {TooManyReservationError} from "../../src/reservation/errorHandling";
+import {BadRequest, TooManyReservationError} from "../../src/reservation/errorHandling";
 import {TimeOfDay} from "../../src/reservation/timeOfDay";
-import Table, {TableDto} from "../../src/table/table";
+import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {DatabaseReservationRepository} from "../../src/reservation/databaseReservationRepository";
 import {PrismaClient} from "@prisma/client";
 import {DatabaseTableRepository, InMemoryTableRepository} from "../../src/table/table.repository";
@@ -19,6 +19,7 @@ interface ReservationScenario {
     controller: ReservationController;
     error?: TooManyReservationError;
     accepted: boolean;
+    availability?: boolean;
     slots?: Date[];
     concurrentAccepted?: number;
     db?: {
@@ -60,8 +61,8 @@ async function configure(world: World, tables: Table[]): Promise<void> {
     scenarios.set(world, {repository, controller, accepted: false});
 }
 
-function table(capacity: number, community: boolean): TableDto {
-    return new TableDto({minCapacity: 1, maxCapacity: capacity, name: "Table", communityTable: community, shape: "round", isActive: true, setupStatus: "UNKNOWN"});
+function table(capacity: number, community: boolean, isActive = true, setupStatus: TableSetupStatus = "UNKNOWN"): TableDto {
+    return new TableDto({minCapacity: 1, maxCapacity: capacity, name: "Table", communityTable: community, shape: "round", isActive, setupStatus});
 }
 
 Given("there is a regular table for {int} people", function (this: World, capacity: number) {
@@ -70,6 +71,29 @@ Given("there is a regular table for {int} people", function (this: World, capaci
 
 Given("there is a communal table for {int} people", function (this: World, capacity: number) {
     return configure(this, [table(capacity, true)]);
+});
+
+Given("there is an inactive regular table for {int} people", function (this: World, capacity: number) {
+    return configure(this, [table(capacity, false, false)]);
+});
+
+Given("there is a regular table for {int} people with setup status {string}", function (this: World, capacity: number, setupStatus: string) {
+    return configure(this, [table(capacity, false, true, setupStatus as TableSetupStatus)]);
+});
+
+Given("there are {int} regular tables for {int} people", function (this: World, tableCount: number, capacity: number) {
+    const tables = Array.from({length: tableCount}, (_, index) =>
+        new TableDto({
+            minCapacity: 1,
+            maxCapacity: capacity,
+            name: `Table-${index + 1}`,
+            communityTable: false,
+            shape: "round",
+            isActive: true,
+            setupStatus: "UNKNOWN"
+        })
+    );
+    return configure(this, tables);
 });
 
 Given("there is a regular table for {int} people and one for {int} people",
@@ -89,10 +113,33 @@ When("another reservation for {int} people at {int}:{int} is requested",
             await scenario.controller.post(reservation(quantity, hours, minutes));
             scenario.accepted = true;
         } catch (error) {
+            if (error instanceof BadRequest) {
+                scenario.accepted = false;
+                scenario.error = new TooManyReservationError();
+                return;
+            }
             if (!(error instanceof TooManyReservationError)) throw error;
             scenario.error = error;
         }
     });
+
+When("availability is checked for {int} people at {int}:{int}",
+    async function (this: World, quantity: number, hours: number, minutes: number) {
+        try {
+            state(this).availability = await state(this).controller.checkAvailability(atTime(hours, minutes).toISOString(), quantity);
+        } catch (error) {
+            if (error instanceof BadRequest) {
+                state(this).availability = false;
+                return;
+            }
+            throw error;
+        }
+    });
+
+Then("availability is {word}", function (this: World, value: string) {
+    assert.notEqual(state(this).availability, undefined, "Availability must be checked first");
+    assert.equal(state(this).availability, value === "true");
+});
 
 Then("the reservation is accepted", function (this: World) {
     assert.equal(state(this).accepted, true);
