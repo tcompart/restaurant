@@ -118,6 +118,24 @@ describe("TableService", () => {
         expect(repository.upsert).not.toHaveBeenCalled();
     });
 
+    test.each([
+        ["empty", ""],
+        ["whitespace", "   "]
+    ])("rejects table update with %s reason", async (_label, reason) => {
+        const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
+        table.id = "table-1";
+        repository.getById.mockResolvedValue(table);
+
+        await expect(service.updateTable("table-1", {
+            name: "Tisch 7",
+            isActive: true,
+            setupStatus: "UNKNOWN",
+            reason
+        })).rejects.toThrow("Reason is required");
+
+        expect(repository.upsert).not.toHaveBeenCalled();
+    });
+
     test("previews affected reservations for deactivation", async () => {
         const tableId = "table-1";
         repository.getById.mockImplementation(async (id: string) => {

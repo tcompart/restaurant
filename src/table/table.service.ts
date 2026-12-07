@@ -84,6 +84,9 @@ export default class TableService {
 
     async updateTable(tableId: string, requestBody: { name: string; isActive: boolean; setupStatus?: string; reason: string }) {
         const table = await this.getTableById(tableId);
+        if (!requestBody.reason || requestBody.reason.trim() === "") {
+            throw new Error("Reason is required");
+        }
         table.name = requestBody.name;
         table.isActive = requestBody.isActive;
         if (requestBody.setupStatus !== undefined) {

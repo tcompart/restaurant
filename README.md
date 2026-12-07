@@ -51,6 +51,10 @@ Table inventory
   an incompatible inventory can cause availability checks to fail. Table
   combinations, time-dependent minimums, and concurrency-safe booking are not
   implemented yet.
+* Setup status affects seatability for both availability checks and bookings:
+  `SET_UP`, `STORED`, and `UNKNOWN` are seatable; `BROKEN` and `MISSING` are
+  excluded. `STORED` and `UNKNOWN` are treated as operationally clarifying
+  states and should be updated with a non-empty `reason` when changed.
 
 Reservation availability
 

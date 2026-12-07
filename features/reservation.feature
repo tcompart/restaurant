@@ -49,6 +49,12 @@ Feature: Reservations and available seats
     Then the reservation is accepted
     And there are 1 saved reservations
 
+  Scenario: Unknown setup tables are considered for seating
+    Given there is a regular table for 4 people with setup status "UNKNOWN"
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is accepted
+    And there are 1 saved reservations
+
   Scenario: Broken tables are excluded from seating
     Given there is a regular table for 4 people with setup status "BROKEN"
     When another reservation for 2 people at 12:00 is requested
@@ -67,6 +73,20 @@ Feature: Reservations and available seats
     Then availability is false
     When another reservation for 2 people at 12:00 is requested
     Then the reservation is rejected because there are no seats available
+
+  Scenario: Availability and booking are consistent for a stored table
+    Given there is a regular table for 4 people with setup status "STORED"
+    When availability is checked for 2 people at 12:00
+    Then availability is true
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is accepted
+
+  Scenario: Availability and booking are consistent for an unknown table
+    Given there is a regular table for 4 people with setup status "UNKNOWN"
+    When availability is checked for 2 people at 12:00
+    Then availability is true
+    When another reservation for 2 people at 12:00 is requested
+    Then the reservation is accepted
 
   Scenario: Large groups can be seated using table combinations
     Given there are 3 regular tables for 2 people
