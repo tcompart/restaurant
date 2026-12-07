@@ -75,6 +75,28 @@ when the server restarts. Each server process has its own separate data.
 * Unless otherwise stated, successful responses return JSON and failed
   validation requests return `400 Bad request.`.
 
+### API conventions (project standard)
+
+* Method semantics:
+  * `GET` is read-only and has no side effects.
+  * `POST` creates new resources or executes explicit commands.
+  * `PUT` replaces a complete known resource (idempotent).
+  * `PATCH` changes selected fields on an existing resource.
+  * `DELETE` removes resources.
+* Status codes:
+  * `200 OK` for successful read/update operations.
+  * `201 Created` for successful resource creation.
+  * `400 Bad Request` for invalid input.
+  * `404 Not Found` when a resource does not exist.
+  * `409 Conflict` for business conflicts.
+  * `422 Unprocessable Entity` for semantically invalid state.
+* Decision checklist for new endpoints:
+  * Read without side effects -> `GET`
+  * New resource in a collection -> `POST`
+  * Full replacement of a known resource -> `PUT`
+  * Partial update of selected fields -> `PATCH`
+  * Expected status codes must be visible in tests and documentation.
+
 ### Reservation endpoints
 
 * `POST /reservations`
