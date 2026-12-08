@@ -167,7 +167,10 @@ export class DatabaseTableRepository implements TableRepository {
     }
 
     async deleteAll() {
-        await this.prisma.table.deleteMany();
+        await this.prisma.$transaction([
+            this.prisma.reservationTable.deleteMany(),
+            this.prisma.table.deleteMany()
+        ]);
     }
 
     async getActiveAndAvailableTables(): Promise<TableEntity[]> {

@@ -1,5 +1,6 @@
 import {DatabaseTableRepository, InMemoryTableRepository} from "./table.repository";
 import {TableDto, TableEntity} from "./table";
+import {createPrismaClient} from "../prisma/client";
 
 
 describe('TableRepository', () => {
@@ -79,11 +80,14 @@ describe('TableRepository', () => {
 
     describe('Postgres', () => {
         const repository = new DatabaseTableRepository();
+        const prisma = createPrismaClient();
 
         afterAll(async () => {
             try {
+                await prisma.reservationTaskTable.deleteMany();
                 await repository.deleteAll();
             } finally {
+                await prisma.$disconnect();
                 await repository.disconnect();
             }
         });

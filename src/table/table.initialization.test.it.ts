@@ -3,12 +3,9 @@ import {DatabaseTableRepository} from "./table.repository";
 import TableInitializationService from "./table.initialization.service";
 import {createPrismaClient} from "../prisma/client";
 
-// This suite deletes the inventory in the explicitly supplied test database.
-const databaseUrl = process.env.TABLE_INITIALIZATION_TEST_DATABASE_URL;
-const describeDatabase = databaseUrl ? describe : describe.skip;
-
-describeDatabase("database table inventory initialization", () => {
-    const prisma = createPrismaClient(databaseUrl);
+// This suite is destructive and therefore relies on the isolated integration-test database.
+describe("database table inventory initialization", () => {
+    const prisma = createPrismaClient(process.env.TABLE_INITIALIZATION_TEST_DATABASE_URL);
     const repository = new DatabaseTableRepository(prisma);
     const service = new TableInitializationService(repository);
 
