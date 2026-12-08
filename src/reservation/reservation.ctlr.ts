@@ -1,14 +1,15 @@
-import {ReservationDTO} from "./reservation.dto";
-import {Identifiable, ReservationImpl} from "./reservation.impl";
 import dayjs from "dayjs";
-import {ReservationRepository} from "./reservationRepository";
-import {BadRequest} from "./errorHandling";
-import {Reservation} from "./reservation";
+import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
 import {isValidDate} from "../validation/validator.date";
-import {Configuration, Default} from "./configuration";
 import {TableRepository} from "../table/table.repository";
 import ReservationService from "./reservation.service";
-import {InMemoryReservationTaskRepository, ReservationTaskRepository} from "../table/reservation.task.repository";
+import {
+  InMemoryReservationTaskRepository,
+  ReservationTaskRepository
+} from "../reservationTask/reservation.task.repository";
+import {ReservationRepository} from "./reservation.repository";
+import {Configuration, Default} from "../configuration/configuration";
+import {BadRequest} from "../error/errorHandling";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)

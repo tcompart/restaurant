@@ -1,10 +1,10 @@
 import MaitreDeSalle from "./maitreDeSalle";
 import dayjs from "dayjs";
-import {ReservationDTO} from "./reservation.dto";
 import {TableDto} from "../table/table";
-import {TimeOfDay} from "./timeOfDay";
-import {BadRequest, TooManyReservationError} from "./errorHandling";
+import {TimeOfDay} from "../time/timeOfDay";
+import {BadRequest, TooManyReservationError} from "../error/errorHandling";
 import {Seating} from "./seating";
+import {ReservationDTO} from "./reservation";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)

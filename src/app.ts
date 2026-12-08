@@ -1,4 +1,4 @@
-import {Link, ResponseBody} from "./reservation/responsebody";
+import {Link, ResponseBody} from "./http/responsebody";
 import "dotenv/config";
 import {
   changeTableStatusRoute,
@@ -19,7 +19,7 @@ const express = require('express')
 const bodyParser = require('body-parser')
 
 import os from "node:os";
-import {getTableRepository} from "./reservation/service-injection";
+import {getTableRepository} from "./bootstrap/service-injection";
 
 const app = express()
 app.disable("x-powered-by");

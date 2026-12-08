@@ -1,12 +1,12 @@
-import {ReservationImpl} from "./reservation.impl";
-import {DatabaseReservationRepository} from "./databaseReservationRepository";
-import {ReservationDTO} from "./reservation.dto";
+
 import {ReservationController} from "./reservation.ctlr";
-import {TooManyReservationError} from "./errorHandling";
+import {TooManyReservationError} from "../error/errorHandling";
 import {DatabaseTableRepository} from "../table/table.repository";
 import {TableDto} from "../table/table";
 import {createPrismaClient} from "../prisma/client";
 import {Prisma} from "@prisma/client";
+import {DatabaseReservationRepository} from "./reservation.repository";
+import {ReservationDTO, ReservationImpl} from "./reservation";
 
 // simple regexp expression to test if a string is a valid UUID
 const validate = (uuid: string): boolean => {

@@ -1,19 +1,19 @@
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {Configuration, Default} from "../reservation/configuration";
-import {TimeOfDay} from "../reservation/timeOfDay";
 import {TableController} from "./table.ctrl";
 import {InMemoryTableRepository} from "./table.repository";
 import {TableDto, TableSetupStatus} from "./table";
-import {FakeDatabase} from "../reservation/fake-database";
-import {ReservationDTO} from "../reservation/reservation.dto";
-import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
+import {InMemoryReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {InMemoryReservationRepository} from "../reservation/reservation.repository";
+import {Configuration, Default} from "../configuration/configuration";
+import {ReservationDTO} from "../reservation/reservation";
+import {TimeOfDay} from "../time/timeOfDay";
 
 dayjs.extend(duration);
 
 const createFixture = (configuration: Configuration = new Default()) => {
     const repository = new InMemoryTableRepository();
-    const reservationRepository = new FakeDatabase();
+    const reservationRepository = new InMemoryReservationRepository()
     const taskRepository = new InMemoryReservationTaskRepository();
     const controller = new TableController(repository, reservationRepository, configuration, taskRepository);
     return {repository, reservationRepository, taskRepository, controller};
@@ -36,7 +36,7 @@ const createStoredTable = async (
     ...overrides
 }));
 
-const createReservationForTable = (reservationRepository: FakeDatabase, tableId: string) =>
+const createReservationForTable = (reservationRepository: InMemoryReservationRepository, tableId: string) =>
     reservationRepository.create(new ReservationDTO(new Date().toISOString(), "me@myself.com", "Me Myself", 2, [{tableId}]));
 
 describe("TableController", () => {

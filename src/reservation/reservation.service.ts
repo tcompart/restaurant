@@ -1,15 +1,13 @@
-import {ReservationDTO} from "./reservation.dto";
-import {Identifiable, ReservationImpl} from "./reservation.impl";
 import Table from "../table/table";
 import {Seating} from "./seating";
-import {TableNotAvailableError, TooManyReservationError} from "./errorHandling";
-import {ReservationRepository} from "./reservationRepository";
 import MaitreDeSalle from "./maitreDeSalle";
-import {Configuration} from "./configuration";
 import {TableRepository} from "../table/table.repository";
-import {Reservation} from "./reservation";
-import {ReservationTaskRepository} from "../table/reservation.task.repository";
-import {ReservationTaskType} from "../table/reservationTask";
+import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
+import {ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {ReservationTaskType} from "../reservationTask/reservationTask";
+import {ReservationRepository} from "./reservation.repository";
+import {Configuration} from "../configuration/configuration";
+import {TableNotAvailableError, TooManyReservationError} from "../error/errorHandling";
 
 export default class ReservationService {
     private readonly _repository: ReservationRepository;

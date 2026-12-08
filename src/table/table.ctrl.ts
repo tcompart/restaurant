@@ -1,11 +1,10 @@
-import {Configuration, Default} from "../reservation/configuration";
+import {Configuration, Default} from "../configuration/configuration";
 import Table from "./table";
 import {TableRepository} from "./table.repository";
 import TableService from "./table.service";
-import {ReservationRepository} from "../reservation/reservationRepository";
-import {FakeDatabase} from "../reservation/fake-database";
-import {InMemoryReservationTaskRepository, ReservationTaskRepository} from "./reservation.task.repository";
-import {ReservationTaskEntity, ReservationTaskStatus} from "./reservationTask";
+import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
+import {InMemoryReservationTaskRepository, ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {ReservationTaskEntity, ReservationTaskStatus} from "../reservationTask/reservationTask";
 
 interface TableChangeRequest {
     tableId: string;
@@ -27,7 +26,7 @@ export class TableController {
 
     constructor(
         tableRepository: TableRepository,
-        reservationRepository: ReservationRepository = new FakeDatabase(),
+        reservationRepository: ReservationRepository = new InMemoryReservationRepository(),
         configuration: Configuration = new Default(),
         taskRepository: ReservationTaskRepository = new InMemoryReservationTaskRepository()
     ) {

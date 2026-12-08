@@ -1,14 +1,13 @@
 import ReservationService from "./reservation.service";
-import {ReservationDTO} from "./reservation.dto";
-import {FakeDatabase} from "./fake-database";
 import {InMemoryTableRepository} from "../table/table.repository";
-import {Configuration} from "./configuration";
-import {BadRequest, TooManyReservationError} from "./errorHandling";
 import {TableDto} from "../table/table";
-import {ReservationImpl} from "./reservation.impl";
-import {TimeOfDay} from "./timeOfDay";
 import dayjs from "dayjs";
-import {InMemoryReservationTaskRepository} from "../table/reservation.task.repository";
+import {InMemoryReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {InMemoryReservationRepository} from "./reservation.repository";
+import {Configuration} from "../configuration/configuration";
+import {ReservationDTO, ReservationImpl} from "./reservation";
+import {TimeOfDay} from "../time/timeOfDay";
+import {BadRequest, TooManyReservationError} from "../error/errorHandling";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -20,7 +19,7 @@ describe('ReservationService', () => {
 
     describe('validateReservation', () => {
 
-        const reservationDatabase = new FakeDatabase();
+        const reservationDatabase = new InMemoryReservationRepository();
         const tableDatabase = new InMemoryTableRepository();
         const taskRepository = new InMemoryReservationTaskRepository();
         const reservationService = new ReservationService(reservationDatabase, tableDatabase, {} as Configuration, taskRepository);
@@ -43,7 +42,7 @@ describe('ReservationService', () => {
 
 
     describe('reserve', () => {
-        const reservationDatabase = new FakeDatabase();
+        const reservationDatabase = new InMemoryReservationRepository();
         const tableDatabase = new InMemoryTableRepository();
         const taskRepository = new InMemoryReservationTaskRepository();
         const reservationService = new ReservationService(
@@ -78,7 +77,7 @@ describe('ReservationService', () => {
             await reservationService.applyReservation(reservation);
 
             const storedReservations = await reservationDatabase.read(new Date('2023-03-12 19:00'));
-            const stored = storedReservations.find(entry => entry.email === 'single-table@test.com');
+            const stored = storedReservations.find((entry: Object) => entry instanceof ReservationImpl && entry.email === 'single-table@test.com');
 
             expect(stored).toBeDefined();
             expect(stored?.tables).toEqual([{tableId: 'small'}]);

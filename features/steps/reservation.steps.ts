@@ -2,21 +2,23 @@ import {After, Given, Then, When, World} from "@cucumber/cucumber";
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {FakeDatabase} from "../../src/reservation/fake-database";
 import {ReservationController} from "../../src/reservation/reservation.ctlr";
-import {ReservationDTO} from "../../src/reservation/reservation.dto";
-import {BadRequest, TooManyReservationError} from "../../src/reservation/errorHandling";
-import {TimeOfDay} from "../../src/reservation/timeOfDay";
+import {ReservationDTO} from "../../src/reservation/reservation";
+import {BadRequest, TooManyReservationError} from "../../src/error/errorHandling";
+import {TimeOfDay} from "../../src/time/timeOfDay";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
-import {DatabaseReservationRepository} from "../../src/reservation/databaseReservationRepository";
 import {PrismaClient} from "@prisma/client";
 import {DatabaseTableRepository, InMemoryTableRepository} from "../../src/table/table.repository";
 import {createPrismaClient} from "../../src/prisma/client";
+import {
+    DatabaseReservationRepository,
+    InMemoryReservationRepository
+} from "../../src/reservation/reservation.repository";
 
 dayjs.extend(duration);
 
 interface ReservationScenario {
-    repository: FakeDatabase;
+    repository: InMemoryReservationRepository;
     controller: ReservationController;
     error?: TooManyReservationError;
     accepted: boolean;
@@ -50,7 +52,7 @@ function reservation(quantity: number, hours: number, minutes: number): Reservat
 }
 
 async function configure(world: World, tables: Table[]): Promise<void> {
-    const repository = new FakeDatabase();
+    const repository = new InMemoryReservationRepository();
     const tableRepository = new InMemoryTableRepository();
     await Promise.all(tables.map(table => tableRepository.upsert(table)));
     const controller = new ReservationController(repository, tableRepository, {
@@ -195,8 +197,8 @@ Given("an empty reservation database", async function (this: World) {
     await tableRepository.deleteAll();
 
     scenarios.set(this, {
-        repository: new FakeDatabase(),
-        controller: new ReservationController(new FakeDatabase(), new InMemoryTableRepository(), {
+        repository: new InMemoryReservationRepository(),
+        controller: new ReservationController(new InMemoryReservationRepository(), new InMemoryTableRepository(), {
             tables: [],
             opens: new TimeOfDay(8),
             lastSeating: new TimeOfDay(20, 30),

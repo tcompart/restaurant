@@ -2,20 +2,20 @@ import {Given, Then, When, setWorldConstructor, World} from "@cucumber/cucumber"
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {Default} from "../../src/reservation/configuration";
 import {InMemoryTableRepository} from "../../src/table/table.repository";
 import TableService from "../../src/table/table.service";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
-import {FakeDatabase} from "../../src/reservation/fake-database";
-import {ReservationDTO} from "../../src/reservation/reservation.dto";
-import {InMemoryReservationTaskRepository} from "../../src/table/reservation.task.repository";
-import {ReservationTaskEntity, ReservationTaskType} from "../../src/table/reservationTask";
+import {ReservationDTO} from "../../src/reservation/reservation";
+import {InMemoryReservationTaskRepository} from "../../src/reservationTask/reservation.task.repository";
+import {ReservationTaskEntity, ReservationTaskType} from "../../src/reservationTask/reservationTask";
+import {Default} from "../../src/configuration/configuration";
+import {InMemoryReservationRepository} from "../../src/reservation/reservation.repository";
 
 dayjs.extend(duration);
 
 class TableWorld extends World {
     readonly tableRepository = new InMemoryTableRepository();
-    readonly reservationRepository = new FakeDatabase();
+    readonly reservationRepository = new InMemoryReservationRepository();
     readonly taskRepository = new InMemoryReservationTaskRepository();
     readonly service = new TableService(this.tableRepository, new Default(), this.reservationRepository, this.taskRepository);
     table?: TableDto;

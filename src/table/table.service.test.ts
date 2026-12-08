@@ -1,12 +1,12 @@
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {Configuration} from "../reservation/configuration";
-import {TimeOfDay} from "../reservation/timeOfDay";
 import {TableDto, TableEntity} from "./table";
 import {TableRepository} from "./table.repository";
 import TableService from "./table.service";
-import {ReservationRepository} from "../reservation/reservationRepository";
-import {ReservationTaskRepository} from "./reservation.task.repository";
+import {ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {ReservationRepository} from "../reservation/reservation.repository";
+import {Configuration} from "../configuration/configuration";
+import {TimeOfDay} from "../time/timeOfDay";
 
 dayjs.extend(duration);
 

@@ -1,8 +1,6 @@
 import {getReservationRepository} from "./service-injection";
-import {ReservationImpl} from "./reservation.impl";
-import {Reservation} from "./reservation";
-import {FakeDatabase} from "./fake-database";
-import {DatabaseReservationRepository} from "./databaseReservationRepository";
+import {Reservation, ReservationImpl} from "../reservation/reservation";
+import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
 describe('service-injection', () => {
 
@@ -15,14 +13,14 @@ describe('service-injection', () => {
 
   test('creates by default FakeDatabase', () => {
     const database = getReservationRepository();
-    expect(database).toBeInstanceOf(FakeDatabase);
+    expect(database).toBeInstanceOf(InMemoryReservationRepository);
   });
 
   test('reuses the fake database between requests outside PROD', () => {
     const previousEnv = process.env.NODE_ENV;
     process.env.NODE_ENV = 'test';
     try {
-      expect(getReservationRepository()).toBeInstanceOf(FakeDatabase);
+      expect(getReservationRepository()).toBeInstanceOf(InMemoryReservationRepository);
     } finally {
       if (previousEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = previousEnv;
@@ -45,7 +43,7 @@ describe('service-injection', () => {
   });
 
   test('can create and store reservations', () => {
-    const database = new FakeDatabase();
+    const database = new InMemoryReservationRepository();
     database.create(reservation);
     expect(database[0]).toBeInstanceOf(ReservationImpl);
     expect(database[0].email).toBe('my@mail.com');
@@ -53,7 +51,7 @@ describe('service-injection', () => {
   })
 
   test('can find created reservations', async () => {
-    const database = new FakeDatabase();
+    const database = new InMemoryReservationRepository();
     await database.create(reservation);
     const reservations =  database.read(today);
     await expect(reservations).resolves.toHaveLength(1);
@@ -62,7 +60,7 @@ describe('service-injection', () => {
   });
 
   test('can delete created reservations', async () => {
-    const database = new FakeDatabase();
+    const database = new InMemoryReservationRepository();
     await database.create(reservation);
     const id = database[0].id;
     if (id == null) throw new Error('Expected reservation to have an id');

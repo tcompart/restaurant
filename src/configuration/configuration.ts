@@ -1,5 +1,5 @@
 import Table, {TableDto} from "../table/table";
-import {TimeOfDay} from "./timeOfDay";
+import {TimeOfDay} from "../time/timeOfDay";
 import {Duration} from "dayjs/plugin/duration";
 import dayjs from "dayjs";
 import {readFileSync} from "node:fs";

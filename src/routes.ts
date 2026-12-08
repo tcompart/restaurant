@@ -1,11 +1,15 @@
 import {Request, Response} from 'express';
-import {getReservationRepository, getReservationTaskRepository, getTableRepository} from "./reservation/service-injection";
-import {BadRequest, ErrorHandling} from "./reservation/errorHandling";
 import {ReservationController} from "./reservation/reservation.ctlr";
 import {TableController} from "./table/table.ctrl";
-import {ReservationTaskStatus} from "./table/reservationTask";
+import {ReservationTaskStatus} from "./reservationTask/reservationTask";
+import {Default} from "./configuration/configuration";
+import {
+    getReservationRepository,
+    getReservationTaskRepository,
+    getTableRepository
+} from "./bootstrap/service-injection";
+import {BadRequest, ErrorHandling} from "./error/errorHandling";
 
-import {Default} from "./reservation/configuration";
 
 export const configuration = new Default();
 

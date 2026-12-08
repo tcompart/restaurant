@@ -2,9 +2,9 @@ import {Duration} from "dayjs/plugin/duration";
 import dayjs from "dayjs";
 import {Reservation} from "./reservation";
 import Table from "../table/table";
-import {TimeOfDay} from "./timeOfDay";
+import {TimeOfDay} from "../time/timeOfDay";
 import {Seating} from "./seating";
-import {BadRequest, TooManyReservationError} from "./errorHandling";
+import {BadRequest, TooManyReservationError} from "../error/errorHandling";
 
 // The Maitre de Salle is responsible for managing the reservations and ensuring that the restaurant can accommodate them.
 // * ideas: emailReservation, PostSMTPOffice,

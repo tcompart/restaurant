@@ -1,10 +1,10 @@
 import {TableRepository} from "./table.repository";
 import Table from "./table";
-import {Configuration} from "../reservation/configuration";
-import {ReservationRepository} from "../reservation/reservationRepository";
 import {TableSetupStatus} from "@prisma/client";
-import {ReservationTaskEntity, ReservationTaskStatus, ReservationTaskType} from "./reservationTask";
-import {ListReservationTaskFilter, ReservationTaskRepository} from "./reservation.task.repository";
+import {ReservationTaskEntity, ReservationTaskStatus, ReservationTaskType} from "../reservationTask/reservationTask";
+import {ListReservationTaskFilter, ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {Configuration} from "../configuration/configuration";
+import {ReservationRepository} from "../reservation/reservation.repository";
 
 export type DeactivationPreviewItem = {
     reservationId?: string;
