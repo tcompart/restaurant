@@ -1,5 +1,5 @@
 import {Seating} from "../reservation/seating";
-import {Reservation} from "@prisma/client";
+import {Reservation} from "../reservation/reservation";
 
 
 export type TableSetupStatus = "UNKNOWN" | "SET_UP" | "STORED" | "BROKEN" | "MISSING" | "ORDERED";

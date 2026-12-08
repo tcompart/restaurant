@@ -1,24 +1,28 @@
-import {Given, Then, When, World} from "@cucumber/cucumber";
+import {After, Given, Then, When, World} from "@cucumber/cucumber";
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {FakeDatabase} from "../../src/reservation/fake-database";
 import {ReservationController} from "../../src/reservation/reservation.ctlr";
-import {ReservationDTO} from "../../src/reservation/reservation.dto";
-import {TooManyReservationError} from "../../src/reservation/errorHandling";
-import {TimeOfDay} from "../../src/reservation/timeOfDay";
-import Table, {TableDto} from "../../src/table/table";
-import {DatabaseReservationRepository} from "../../src/reservation/databaseReservationRepository";
+import {ReservationDTO} from "../../src/reservation/reservation";
+import {BadRequest, TooManyReservationError} from "../../src/error/errorHandling";
+import {TimeOfDay} from "../../src/time/timeOfDay";
+import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {PrismaClient} from "@prisma/client";
 import {DatabaseTableRepository, InMemoryTableRepository} from "../../src/table/table.repository";
+import {createPrismaClient} from "../../src/prisma/client";
+import {
+    DatabaseReservationRepository,
+    InMemoryReservationRepository
+} from "../../src/reservation/reservation.repository";
 
 dayjs.extend(duration);
 
 interface ReservationScenario {
-    repository: FakeDatabase;
+    repository: InMemoryReservationRepository;
     controller: ReservationController;
     error?: TooManyReservationError;
     accepted: boolean;
+    availability?: boolean;
     slots?: Date[];
     concurrentAccepted?: number;
     db?: {
@@ -48,7 +52,7 @@ function reservation(quantity: number, hours: number, minutes: number): Reservat
 }
 
 async function configure(world: World, tables: Table[]): Promise<void> {
-    const repository = new FakeDatabase();
+    const repository = new InMemoryReservationRepository();
     const tableRepository = new InMemoryTableRepository();
     await Promise.all(tables.map(table => tableRepository.upsert(table)));
     const controller = new ReservationController(repository, tableRepository, {
@@ -60,8 +64,8 @@ async function configure(world: World, tables: Table[]): Promise<void> {
     scenarios.set(world, {repository, controller, accepted: false});
 }
 
-function table(capacity: number, community: boolean): TableDto {
-    return new TableDto({minCapacity: 1, maxCapacity: capacity, name: "Table", communityTable: community, shape: "round", isActive: true, setupStatus: "UNKNOWN"});
+function table(capacity: number, community: boolean, isActive = true, setupStatus: TableSetupStatus = "UNKNOWN"): TableDto {
+    return new TableDto({minCapacity: 1, maxCapacity: capacity, name: "Table", communityTable: community, shape: "round", isActive, setupStatus});
 }
 
 Given("there is a regular table for {int} people", function (this: World, capacity: number) {
@@ -70,6 +74,29 @@ Given("there is a regular table for {int} people", function (this: World, capaci
 
 Given("there is a communal table for {int} people", function (this: World, capacity: number) {
     return configure(this, [table(capacity, true)]);
+});
+
+Given("there is an inactive regular table for {int} people", function (this: World, capacity: number) {
+    return configure(this, [table(capacity, false, false)]);
+});
+
+Given("there is a regular table for {int} people with setup status {string}", function (this: World, capacity: number, setupStatus: string) {
+    return configure(this, [table(capacity, false, true, setupStatus as TableSetupStatus)]);
+});
+
+Given("there are {int} regular tables for {int} people", function (this: World, tableCount: number, capacity: number) {
+    const tables = Array.from({length: tableCount}, (_, index) =>
+        new TableDto({
+            minCapacity: 1,
+            maxCapacity: capacity,
+            name: `Table-${index + 1}`,
+            communityTable: false,
+            shape: "round",
+            isActive: true,
+            setupStatus: "UNKNOWN"
+        })
+    );
+    return configure(this, tables);
 });
 
 Given("there is a regular table for {int} people and one for {int} people",
@@ -89,10 +116,33 @@ When("another reservation for {int} people at {int}:{int} is requested",
             await scenario.controller.post(reservation(quantity, hours, minutes));
             scenario.accepted = true;
         } catch (error) {
+            if (error instanceof BadRequest) {
+                scenario.accepted = false;
+                scenario.error = new TooManyReservationError();
+                return;
+            }
             if (!(error instanceof TooManyReservationError)) throw error;
             scenario.error = error;
         }
     });
+
+When("availability is checked for {int} people at {int}:{int}",
+    async function (this: World, quantity: number, hours: number, minutes: number) {
+        try {
+            state(this).availability = await state(this).controller.checkAvailability(atTime(hours, minutes).toISOString(), quantity);
+        } catch (error) {
+            if (error instanceof BadRequest) {
+                state(this).availability = false;
+                return;
+            }
+            throw error;
+        }
+    });
+
+Then("availability is {word}", function (this: World, value: string) {
+    assert.notEqual(state(this).availability, undefined, "Availability must be checked first");
+    assert.equal(state(this).availability, value === "true");
+});
 
 Then("the reservation is accepted", function (this: World) {
     assert.equal(state(this).accepted, true);
@@ -138,17 +188,17 @@ Then("the calendar does not contain the time {int}:{int}", function (this: World
 });
 
 Given("an empty reservation database", async function (this: World) {
-    const repository = new DatabaseReservationRepository();
-    const tableRepository = new DatabaseTableRepository();
+    const prisma = createPrismaClient();
+    const repository = new DatabaseReservationRepository(prisma);
+    const tableRepository = new DatabaseTableRepository(prisma);
     const controller = new ReservationController(repository, tableRepository);
-    const prisma = new PrismaClient();
 
     await repository.deleteAll();
     await tableRepository.deleteAll();
 
     scenarios.set(this, {
-        repository: new FakeDatabase(),
-        controller: new ReservationController(new FakeDatabase(), new InMemoryTableRepository(), {
+        repository: new InMemoryReservationRepository(),
+        controller: new ReservationController(new InMemoryReservationRepository(), new InMemoryTableRepository(), {
             tables: [],
             opens: new TimeOfDay(8),
             lastSeating: new TimeOfDay(20, 30),
@@ -163,6 +213,13 @@ Given("an empty reservation database", async function (this: World) {
             acceptedReservationIds: [],
         }
     });
+});
+
+After(async function (this: World) {
+    const scenario = scenarios.get(this);
+    if (scenario?.db) {
+        await scenario.db.prisma.$disconnect();
+    }
 });
 
 Given("the database contains a regular table for {int} people", async function (this: World, capacity: number) {

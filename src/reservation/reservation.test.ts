@@ -1,14 +1,14 @@
-import {ReservationDTO} from "./reservation.dto";
-import {ReservationImpl} from "./reservation.impl";
+
 import {ReservationController} from "./reservation.ctlr";
-import {FakeDatabase} from "./fake-database";
-import {Configuration} from "./configuration";
+import {Configuration} from "../configuration/configuration";
 
 import {createDefaultTable} from "../table/table";
-import {BadRequest} from "./errorHandling";
-import {TimeOfDay} from "./timeOfDay";
+import {BadRequest} from "../error/errorHandling";
+import {TimeOfDay} from "../time/timeOfDay";
 import dayjs from "dayjs";
 import {InMemoryTableRepository} from "../table/table.repository";
+import {InMemoryReservationRepository} from "./reservation.repository";
+import {ReservationDTO, ReservationImpl} from "./reservation";
 
 const someDate = new Date().toISOString();
 const someEmail = "my@email.com";
@@ -16,11 +16,11 @@ const someName = 'My Name';
 
 describe('reservation', () => {
 
-    let database: FakeDatabase;
+    let database: InMemoryReservationRepository;
     let defaultTables: InMemoryTableRepository;
 
     beforeEach(async () => {
-        database = new FakeDatabase();
+        database = new InMemoryReservationRepository();
         defaultTables = new InMemoryTableRepository();
         if (((await defaultTables.getAll()).length) === 0) {
             await defaultTables.upsert(createDefaultTable("1"));
@@ -50,7 +50,7 @@ describe('reservation', () => {
         });
 
         it('returns unavailable when an existing reservation occupies the table', async () => {
-            const database = new FakeDatabase();
+            const database = new InMemoryReservationRepository();
             const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const at = tomorrowAt(12);
             await controller.post(new ReservationDTO(at.toISOString(), someEmail, someName, 4));

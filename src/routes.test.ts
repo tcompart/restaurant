@@ -1,9 +1,18 @@
 import {Request, Response} from 'express';
-import {createAvailabilityRoute, createCalendarRoute, createReservationRoute} from "./routes";
-import {FakeDatabase} from "./reservation/fake-database";
-import * as services from "./reservation/service-injection";
+import {
+  changeTableStatusRoute,
+  completeTableTaskRoute,
+  createAvailabilityRoute,
+  createCalendarRoute,
+  createReservationRoute,
+  getTablesRoute,
+  getTableTasksRoute
+} from "./routes";
 import {InMemoryTableRepository} from "./table/table.repository";
+import * as services from "./bootstrap/service-injection";
 import {TableDto} from "./table/table";
+import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
+import {InMemoryReservationRepository} from "./reservation/reservation.repository";
 
 function createResponse(): Response {
   return {
@@ -18,10 +27,16 @@ function createQueryRequest(query: Request['query']): Request {
 }
 
 describe('routes', () => {
+  let taskRepository: InMemoryReservationTaskRepository;
+  let reservationRepository: InMemoryReservationRepository;
+
   beforeEach(() => {
-    jest.spyOn(services, 'getReservationRepository').mockReturnValue(new FakeDatabase());
+    reservationRepository = new InMemoryReservationRepository();
+    jest.spyOn(services, 'getReservationRepository').mockReturnValue(reservationRepository);
     const inMemoryTableRepository = new InMemoryTableRepository();
     jest.spyOn(services, 'getTableRepository').mockReturnValue(inMemoryTableRepository);
+    taskRepository = new InMemoryReservationTaskRepository();
+    jest.spyOn(services, 'getReservationTaskRepository').mockReturnValue(taskRepository);
     inMemoryTableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: 'Test Table', communityTable: false, shape: 'square', isActive: true, setupStatus: 'SET_UP'}));
   });
 
@@ -86,7 +101,7 @@ describe('routes', () => {
       const at = new Date();
       at.setDate(at.getDate() + 1);
       at.setHours(12, 0, 0, 0);
-      const req = {body: {at: at.toISOString(), quantity: 4}} as Request;
+      const req = createQueryRequest({at: at.toISOString(), quantity: '4'});
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -99,7 +114,7 @@ describe('routes', () => {
       const at = new Date();
       at.setDate(at.getDate() + 1);
       at.setHours(12, 0, 0, 0);
-      const req = {body: {at: at.toISOString(), quantity: 11}} as Request;
+      const req = createQueryRequest({at: at.toISOString(), quantity: '11'});
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -109,12 +124,14 @@ describe('routes', () => {
     });
 
     test.each([
-      ['invalid date', {at: '2026-02-31T12:00:00.000Z', quantity: 2}],
+      ['invalid date', {at: '2026-02-31T12:00:00.000Z', quantity: '2'}],
       ['missing party size', {at: new Date().toISOString()}],
-      ['zero party size', {at: new Date().toISOString(), quantity: 0}],
-      ['fractional party size', {at: new Date().toISOString(), quantity: 1.5}]
-    ])('rejects availability request with %s', async (_description, body) => {
-      const req = {body} as Request;
+      ['zero party size', {at: new Date().toISOString(), quantity: '0'}],
+      ['fractional party size', {at: new Date().toISOString(), quantity: '1.5'}],
+      ['repeated at', {at: [new Date().toISOString(), new Date().toISOString()], quantity: '2'}],
+      ['repeated party size', {at: new Date().toISOString(), quantity: ['2', '4']}]
+    ])('rejects availability request with %s', async (_description, query) => {
+      const req = createQueryRequest(query);
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -124,7 +141,7 @@ describe('routes', () => {
     });
 
     test('reports a missing availability date explicitly', async () => {
-      const req = {body: {quantity: 2}} as Request;
+      const req = createQueryRequest({quantity: '2'});
       const res = createResponse();
 
       await createAvailabilityRoute()(req, res);
@@ -200,6 +217,76 @@ describe('routes', () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(JSON.stringify({error: "Missing required field 'from' or 'to'."}));
+    });
+  });
+
+  describe('table routes', () => {
+    test('lists tables', async () => {
+      const req = {} as Request;
+      const res = createResponse();
+
+      await getTablesRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.tables).toHaveLength(1);
+      expect(responseBody.tables[0].name).toBe('Test Table');
+    });
+
+    test('updates table status', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      const req = {
+        params: {tableId: table.id},
+        body: {name: table.name, isActive: true, reason: 'Prepared', tableStatus: 'SET_UP'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.table.setupStatus).toBe('SET_UP');
+    });
+
+    test('lists tasks in range and status', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      await taskRepository.create({
+        reservationId: 'reservation-1',
+        tableIds: [table.id],
+        taskType: 'PREPARE_TABLE',
+        reason: 'Prepare table',
+        dueAt: new Date('2030-01-15T12:00:00.000Z'),
+        createdBy: 'system'
+      });
+      const req = createQueryRequest({status: 'OPEN', from: '2030-01-15T11:00:00.000Z', to: '2030-01-15T13:00:00.000Z'});
+      const res = createResponse();
+
+      await getTableTasksRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.tasks).toHaveLength(1);
+      expect(responseBody.tasks[0].taskType).toBe('PREPARE_TABLE');
+    });
+
+    test('completes task', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      const task = await taskRepository.create({
+        reservationId: 'reservation-2',
+        tableIds: [table.id],
+        taskType: 'PREPARE_TABLE',
+        reason: 'Prepare table',
+        dueAt: new Date('2030-01-15T12:00:00.000Z'),
+        createdBy: 'system'
+      });
+      const req = {params: {taskId: task.id}} as unknown as Request;
+      const res = createResponse();
+
+      await completeTableTaskRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.task.status).toBe('DONE');
     });
   });
 });

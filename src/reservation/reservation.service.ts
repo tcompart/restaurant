@@ -1,23 +1,30 @@
-import {ReservationDTO} from "./reservation.dto";
-import {Identifiable, ReservationImpl} from "./reservation.impl";
 import Table from "../table/table";
 import {Seating} from "./seating";
-import {TableNotAvailableError, TooManyReservationError} from "./errorHandling";
-import {ReservationRepository} from "./reservationRepository";
 import MaitreDeSalle from "./maitreDeSalle";
-import {Configuration} from "./configuration";
 import {TableRepository} from "../table/table.repository";
-import {Reservation} from "./reservation";
+import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
+import {ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
+import {ReservationTaskType} from "../reservationTask/reservationTask";
+import {ReservationRepository} from "./reservation.repository";
+import {Configuration} from "../configuration/configuration";
+import {TableNotAvailableError, TooManyReservationError} from "../error/errorHandling";
 
 export default class ReservationService {
     private readonly _repository: ReservationRepository;
     private readonly _tableRepository: TableRepository;
     private readonly _configuration: Configuration;
+    private readonly _taskRepository: ReservationTaskRepository;
 
-    constructor(repo: ReservationRepository, tableRepo: TableRepository, configuration: Configuration) {
+    constructor(
+        repo: ReservationRepository,
+        tableRepo: TableRepository,
+        configuration: Configuration,
+        taskRepository: ReservationTaskRepository
+    ) {
         this._repository = repo;
         this._tableRepository = tableRepo;
         this._configuration = configuration;
+        this._taskRepository = taskRepository;
     }
 
     validateReservation(input: ReservationDTO): ReservationImpl {
@@ -58,14 +65,62 @@ export default class ReservationService {
         }
 
         const seating = new Seating(reservation, this.getSeatingDuration());
-        await this.reserve(selectedTable, seating, reservation.at);
+        await this.reserve(availableTables, seating, reservation.at);
+        await this.createSystemTasksForReservation(reservation, availableTables);
         return reservation;
     }
 
-    async reserve(table: Table & {id: string}, seating: Seating, at: Date): Promise<void> {
+    private async createSystemTasksForReservation(
+        reservation: ReservationImpl,
+        tables: (Table & {id: string})[]
+    ): Promise<void> {
+        const tasks: {taskType: ReservationTaskType; reason: string; tableIds: string[]}[] = [];
+
+        const storedTableIds = tables
+            .filter(table => table.setupStatus === "STORED")
+            .map(table => table.id);
+        if (storedTableIds.length > 0) {
+            tasks.push({
+                taskType: "PREPARE_TABLE",
+                reason: "Table is stored and must be prepared before seating",
+                tableIds: storedTableIds
+            });
+        }
+
+        const unknownTableIds = tables
+            .filter(table => table.setupStatus === "UNKNOWN")
+            .map(table => table.id);
+        if (unknownTableIds.length > 0) {
+            tasks.push({
+                taskType: "CLARIFY_TABLE_STATUS",
+                reason: "Table setup status is unknown and must be clarified",
+                tableIds: unknownTableIds
+            });
+        }
+
+        if (tables.length > 1) {
+            tasks.push({
+                taskType: "PREPARE_COMBINATION",
+                reason: "Multiple tables are required for this reservation",
+                tableIds: tables.map(table => table.id)
+            });
+        }
+
+        await Promise.all(tasks.map(task => this._taskRepository.create({
+            reservationId: reservation.id,
+            tableIds: [...new Set(task.tableIds)],
+            taskType: task.taskType,
+            reason: task.reason,
+            dueAt: new Date(reservation.at),
+            createdBy: "system"
+        })));
+    }
+
+    async reserve(remainingTables: Table[] & {id: string}[], seating: Seating, at: Date): Promise<void> {
         const maitreDeSalle = await this.getMaitreDeSalle();
+        const tableIds = (remainingTables).map(table => ({tableId: table.id}));
         const decidingFunction = (existing: Reservation[]) => {
-            const availableTables = maitreDeSalle.findAvailableTables(at, seating.quantity, existing, [table]);
+            const availableTables = maitreDeSalle.findAvailableTables(at, seating.quantity, existing, remainingTables);
             if (availableTables.length === 0) {
                 return null;
             }
@@ -76,16 +131,16 @@ export default class ReservationService {
                 email: reservation.email,
                 name: reservation.name,
                 quantity: reservation.quantity,
-                tables: [{ tableId: table.id }]
+                tables: tableIds
             };
         };
-        const ok = await this._repository.reserveAtomically(table.id, at, decidingFunction);
+        const ok = await this._repository.reserveAtomically(tableIds, at, decidingFunction);
 
-        if (!ok) throw new TableNotAvailableError(`Table ${table.name} is for ${seating.quantity} people not available at ${at.toISOString()}`);
+        if (!ok) throw new TableNotAvailableError(`Unable to find table(s) for ${seating.quantity} people at ${at.toISOString()}`);
     }
 
     private async getMaitreDeSalle(): Promise<MaitreDeSalle> {
-        const tables = await this._tableRepository.getAll();
+        const tables = await this._tableRepository.getActiveAndAvailableTables();
         return new MaitreDeSalle(
             this._configuration.opens,
             this._configuration.lastSeating,

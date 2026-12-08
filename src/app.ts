@@ -1,6 +1,16 @@
-import {Link, ResponseBody} from "./reservation/responsebody";
+import {Link, ResponseBody} from "./http/responsebody";
 import "dotenv/config";
-import {configuration, createReservationRoute, createAvailabilityRoute, createCalendarRoute, getReservationsRoute} from "./routes";
+import {
+  changeTableStatusRoute,
+  completeTableTaskRoute,
+  configuration,
+  createAvailabilityRoute,
+  createCalendarRoute,
+  createReservationRoute,
+  getReservationsRoute,
+  getTablesRoute,
+  getTableTasksRoute
+} from "./routes";
 import {DatabaseTableRepository} from "./table/table.repository";
 import TableInitializationService from "./table/table.initialization.service";
 require('node:events').EventEmitter.defaultMaxListeners = 15;
@@ -9,7 +19,7 @@ const express = require('express')
 const bodyParser = require('body-parser')
 
 import os from "node:os";
-import {getTableRepository} from "./reservation/service-injection";
+import {getTableRepository} from "./bootstrap/service-injection";
 
 const app = express()
 app.disable("x-powered-by");
@@ -35,9 +45,13 @@ app.get('/', (_req: any, res: any) => {
 })
 
 app.post('/reservations', createReservationRoute());
-app.post('/reservations/availability', createAvailabilityRoute());
+app.get('/reservations/availability', createAvailabilityRoute());
 app.get('/reservations/calendar', createCalendarRoute());
 app.get('/reservations', getReservationsRoute());
+app.get('/tables', getTablesRoute());
+app.patch('/tables/:tableId/status', changeTableStatusRoute());
+app.get('/tables/tasks', getTableTasksRoute());
+app.patch('/tables/tasks/:taskId/complete', completeTableTaskRoute());
 
 export async function startServer(tableRepository = getTableRepository()) {
   const initializationService = new TableInitializationService(tableRepository);

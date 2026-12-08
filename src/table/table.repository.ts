@@ -1,6 +1,13 @@
 import Table, {TableEntity} from "./table";
-import {PrismaClient} from ".prisma/client";
 import {TableSetupStatus} from "@prisma/client";
+import * as crypto from "node:crypto";
+import {createPrismaClient} from "../prisma/client";
+
+const ACTIVE_TABLE_STATUSES = new Set<TableSetupStatus>([
+    TableSetupStatus.SET_UP,
+    TableSetupStatus.STORED,
+    TableSetupStatus.UNKNOWN
+]);
 
 export interface TableRepository {
     upsert(table: Table & {id?: string}): Promise<TableEntity>;
@@ -12,6 +19,8 @@ export interface TableRepository {
     deleteAll(): Promise<void>;
 
     createMany(tables: Table[]): Promise<void>;
+
+    getActiveAndAvailableTables(): Promise<TableEntity[]>;
 }
 
 export class InMemoryTableRepository extends Array<TableEntity> implements TableRepository {
@@ -53,6 +62,10 @@ export class InMemoryTableRepository extends Array<TableEntity> implements Table
         this.length = 0;
         return Promise.resolve();
     }
+
+    getActiveAndAvailableTables(): Promise<TableEntity[]> {
+        return Promise.resolve(this.filter(t => t.isActive && ACTIVE_TABLE_STATUSES.has(t.setupStatus)));
+    }
 }
 
 function isPrismaSetupStatus(value: unknown): value is TableSetupStatus {
@@ -78,7 +91,7 @@ function tableData(table: Table) {
 
 export class DatabaseTableRepository implements TableRepository {
 
-    constructor(private readonly prisma = new PrismaClient()) {}
+    constructor(private readonly prisma = createPrismaClient()) {}
 
     async disconnect(): Promise<void> {
         await this.prisma.$disconnect();
@@ -154,6 +167,30 @@ export class DatabaseTableRepository implements TableRepository {
     }
 
     async deleteAll() {
-        await this.prisma.table.deleteMany();
+        await this.prisma.$transaction([
+            this.prisma.reservationTable.deleteMany(),
+            this.prisma.table.deleteMany()
+        ]);
+    }
+
+    async getActiveAndAvailableTables(): Promise<TableEntity[]> {
+        const tables = await this.prisma.table.findMany({
+            where: {
+                isActive: true,
+                setupStatus:{ in: Array.from(ACTIVE_TABLE_STATUSES) }
+            }});
+        return tables.map(t => {
+            const entity = new TableEntity(
+                t.minCapacity,
+                t.maxCapacity,
+                t.name,
+                t.communityTable,
+                t.shape,
+                t.isActive,
+                t.setupStatus
+            );
+            entity.id = t.id;
+            return entity;
+        });
     }
 }

@@ -1,5 +1,6 @@
 import {DatabaseTableRepository, InMemoryTableRepository} from "./table.repository";
 import {TableDto, TableEntity} from "./table";
+import {createPrismaClient} from "../prisma/client";
 
 
 describe('TableRepository', () => {
@@ -24,30 +25,33 @@ describe('TableRepository', () => {
         test('inmemory should behave like db repository', async () => {
             const db = new DatabaseTableRepository();
             const inMemory = new InMemoryTableRepository();
+            try {
+                const tableDto = new TableDto({minCapacity: 2, maxCapacity: 4, name: "Terrasse", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"});
+                const dbEntity = await db.upsert(tableDto);
+                const inMemoryEntity = await inMemory.upsert(tableDto);
 
-            const tableDto = new TableDto({minCapacity: 2, maxCapacity: 4, name: "Terrasse", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"});
-            const dbEntity = await db.upsert(tableDto);
-            const inMemoryEntity = await inMemory.upsert(tableDto);
+                const dbTable = await db.getById(dbEntity.id);
+                const inMemoryTable = await inMemory.getById(inMemoryEntity.id);
 
-            const dbTable = await db.getById(dbEntity.id);
-            const inMemoryTable = await inMemory.getById(inMemoryEntity.id);
+                expect(dbTable).not.toBeNull();
+                expect(inMemoryTable).not.toBeNull();
+                if (dbTable && inMemoryTable) {
+                    expect(dbTable.name).toBe(inMemoryTable.name);
+                    expect(dbTable.minCapacity).toBe(inMemoryTable.minCapacity);
+                    expect(dbTable.maxCapacity).toBe(inMemoryTable.maxCapacity);
+                    expect(dbTable.isCommunityTable).toBe(inMemoryTable.isCommunityTable);
+                    expect(dbTable.shape).toBe(inMemoryTable.shape);
+                    expect(dbTable.isActive).toBe(inMemoryTable.isActive);
+                    expect(dbTable.setupStatus).toBe(inMemoryTable.setupStatus);
+                } else {
+                    throw new Error("One or all of the tables is null");
+                }
 
-            expect(dbTable).not.toBeNull();
-            expect(inMemoryTable).not.toBeNull();
-            if (dbTable && inMemoryTable) {
-                expect(dbTable.name).toBe(inMemoryTable.name);
-                expect(dbTable.minCapacity).toBe(inMemoryTable.minCapacity);
-                expect(dbTable.maxCapacity).toBe(inMemoryTable.maxCapacity);
-                expect(dbTable.isCommunityTable).toBe(inMemoryTable.isCommunityTable);
-                expect(dbTable.shape).toBe(inMemoryTable.shape);
-                expect(dbTable.isActive).toBe(inMemoryTable.isActive);
-                expect(dbTable.setupStatus).toBe(inMemoryTable.setupStatus);
-            } else {
-                throw new Error("One or all of the tables is null");
+                await expect(db.getAll()).resolves.toContainEqual(dbTable);
+                await expect(inMemory.getAll()).resolves.toContainEqual(inMemoryTable);
+            } finally {
+                await db.disconnect();
             }
-
-            await expect(db.getAll()).resolves.toContainEqual(dbTable);
-            await expect(inMemory.getAll()).resolves.toContainEqual(inMemoryTable);
         });
 
         test('getAll returns all tables', async () => {
@@ -76,10 +80,16 @@ describe('TableRepository', () => {
 
     describe('Postgres', () => {
         const repository = new DatabaseTableRepository();
+        const prisma = createPrismaClient();
 
         afterAll(async () => {
-            // Close the Prisma Client connection after all tests are done
-            await repository.deleteAll();
+            try {
+                await prisma.reservationTaskTable.deleteMany();
+                await repository.deleteAll();
+            } finally {
+                await prisma.$disconnect();
+                await repository.disconnect();
+            }
         });
 
         test('upsert and getById', async () => {

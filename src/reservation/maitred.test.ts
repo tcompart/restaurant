@@ -1,10 +1,10 @@
 import MaitreDeSalle from "./maitreDeSalle";
 import dayjs from "dayjs";
-import {ReservationDTO} from "./reservation.dto";
 import {TableDto} from "../table/table";
-import {TimeOfDay} from "./timeOfDay";
-import {BadRequest, TooManyReservationError} from "./errorHandling";
+import {TimeOfDay} from "../time/timeOfDay";
+import {BadRequest, TooManyReservationError} from "../error/errorHandling";
 import {Seating} from "./seating";
+import {ReservationDTO} from "./reservation";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -149,6 +149,69 @@ describe('Maître de Salle', () => {
            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
            expect(maitreDeSalle.isAvailable(one, [reservation1], 4)).toBe(false);
+        });
+
+        test('returns false if only smaller tables are available for a given date and quantity', async () => {
+           const tables = [createTable(2), createTable(2)];
+           const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+           const date = new Date();
+           date.setDate(date.getDate() + 1);
+           date.setHours(12, 0, 0, 0);
+
+           expect(maitreDeSalle.isAvailable(date, [], 5)).toBe(false);
+        });
+
+        test('returns true if two smaller tables can accommodate a larger party', async () => {
+            const tables = [createTable(2), createTable(2)];
+            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+            const date = new Date();
+            date.setDate(date.getDate() + 1);
+            date.setHours(12, 0, 0, 0);
+
+            expect(maitreDeSalle.isAvailable(date, [], 4)).toBe(true);
+        });
+
+        test('returns false for overlapping reservation on the same standard table even if capacity remains', async () => {
+            const standardTable = createTable(10, false);
+            const tables = [standardTable];
+            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+            const existingReservation = new ReservationDTO(one.toISOString(), "taken@table.com", "Taken", 5, [{tableId: standardTable.id}]);
+
+            expect(maitreDeSalle.isAvailable(one, [existingReservation], 2)).toBe(false);
+        });
+
+        test('returns true only up to the exact remaining capacity on community tables', async () => {
+            const communityTable = createTable(10, true);
+            const tables = [communityTable];
+            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+            const existingReservation = new ReservationDTO(one.toISOString(), "community@table.com", "Community", 6, [{tableId: communityTable.id}]);
+
+            expect(maitreDeSalle.isAvailable(one, [existingReservation], 4)).toBe(true);
+            expect(maitreDeSalle.isAvailable(one, [existingReservation], 5)).toBe(false);
+        });
+
+        test('does not mix community and standard tables in a single combination', async () => {
+            const tables = [createTable(3, true), createTable(2, false)];
+            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
+            const date = new Date();
+            date.setDate(date.getDate() + 1);
+            date.setHours(12, 0, 0, 0);
+
+            expect(maitreDeSalle.isAvailable(date, [], 5)).toBe(false);
+        });
+    });
+
+    describe('findAvailableTables', () => {
+        test('prefers a single fitting table over a combination', () => {
+            const smallA = createTable(2, false);
+            const smallB = createTable(2, false);
+            const large = createTable(4, false);
+            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), [smallA, smallB, large]);
+
+            const selected = maitreDeSalle.findAvailableTables(one, 4, []);
+
+            expect(selected).toHaveLength(1);
+            expect(selected[0].id).toBe(large.id);
         });
     });
 

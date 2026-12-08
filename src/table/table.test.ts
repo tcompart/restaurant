@@ -1,7 +1,6 @@
 import Table, {TableDto} from "./table";
 import {Seating} from "../reservation/seating";
-import {ReservationDTO} from "../reservation/reservation.dto";
-import {Reservation} from "../reservation/reservation";
+import {Reservation, ReservationDTO} from "../reservation/reservation";
 import dayjs from "dayjs";
 
 const duration = require('dayjs/plugin/duration')

@@ -1,14 +1,13 @@
 import request from "supertest";
-import axios from "axios";
 import app from "./app";
 import os from "os";
-import {FakeDatabase} from "./reservation/fake-database";
-import * as services from "./reservation/service-injection";
+import * as services from "./bootstrap/service-injection";
 import {InMemoryTableRepository} from "./table/table.repository";
 import {TableDto} from "./table/table";
-import {getTableRepository} from "./reservation/service-injection";
+import {getTableRepository} from "./bootstrap/service-injection";
 import TableInitializationService from "./table/table.initialization.service";
 import {configuration} from "./routes";
+import {InMemoryReservationRepository} from "./reservation/reservation.repository";
 
 describe('Restaurant', () => {
 
@@ -21,10 +20,11 @@ describe('Restaurant', () => {
   });
 
   test('says Hello World', async () => {
-    const result = await axios.get('http://127.0.0.1:3000');
-    expect(result.headers["content-type"]).toBe("application/json; charset=utf-8");
-    expect(result.status).toBe(200);
-    expect(result.data).toStrictEqual({
+    const result = await request(app)
+      .get('/')
+      .expect('Content-Type', /json/)
+      .expect(200);
+    expect(result.body).toStrictEqual({
       "_links": [
         {
           "_href": `http://${host}:3000/reservation`,
@@ -62,13 +62,11 @@ describe('Restaurant', () => {
       name: "anyways",
       quantity: 0
     };
-    await expect(axios.post('http://127.0.0.1:3000/reservations', reservation)).rejects.toMatchObject(
-        {
-          response: {
-            data: "Bad request.",
-            status: 400
-          }
-        });
+    await request(app)
+      .post('/reservations')
+      .send(reservation)
+      .expect(400)
+      .expect('Bad request.');
   })
 
   test('post reservation with valid json request', async () => {
@@ -78,12 +76,13 @@ describe('Restaurant', () => {
       name: "Katinka Kuruna",
       quantity: 1
     };
-    await expect(axios.post('http://127.0.0.1:3000/reservations', reservation)).resolves.toMatchObject({
-      status: 201,
-      data: {
+    await request(app)
+      .post('/reservations')
+      .send(reservation)
+      .expect(201)
+      .expect({
         msg: "Reservation accepted."
-      }
-    });
+      });
   })
 
   test('checks reservation availability through the HTTP API', async () => {
@@ -91,13 +90,14 @@ describe('Restaurant', () => {
     at.setDate(at.getDate() + 1);
     at.setHours(12, 0, 0, 0);
 
-    await expect(axios.post('http://127.0.0.1:3000/reservations/availability', {
-      at: at.toISOString(),
-      quantity: 4
-    })).resolves.toMatchObject({
-      status: 200,
-      data: {available: true}
-    });
+    await request(app)
+      .get('/reservations/availability')
+      .query({
+        at: at.toISOString(),
+        quantity: 4,
+      })
+      .expect(200)
+      .expect({available: true});
   });
 
   test('checks calendar availability using query parameters', async () => {
@@ -132,7 +132,7 @@ describe('Restaurant', () => {
   });
 
   test('a reservation is visible to subsequent availability and calendar requests', async () => {
-    const database = new FakeDatabase();
+    const database = new InMemoryReservationRepository();
     const tableDatabase = new InMemoryTableRepository();
     await tableDatabase.upsert(new TableDto({maxCapacity: 10, name: 'Test Table', shape: 'square', setupStatus: 'SET_UP'}));
     const repository = jest.spyOn(services, 'getReservationRepository').mockReturnValue(database);
@@ -150,8 +150,8 @@ describe('Restaurant', () => {
         .expect(201);
 
       await request(app)
-        .post('/reservations/availability')
-        .send({at: at.toISOString(), quantity: 1})
+        .get('/reservations/availability')
+        .query({at: at.toISOString(), quantity: '1'})
         .expect(200)
         .expect({available: false});
 
@@ -167,7 +167,7 @@ describe('Restaurant', () => {
   });
 
   test('calendar excludes slots overlapping a reservation before from', async () => {
-    const database = new FakeDatabase();
+    const database = new InMemoryReservationRepository();
     const repository = jest.spyOn(services, 'getReservationRepository').mockReturnValue(database);
     try {
       const reservationAt = new Date();

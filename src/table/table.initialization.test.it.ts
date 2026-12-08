@@ -1,24 +1,23 @@
-import {PrismaClient} from ".prisma/client";
 import {TableDto} from "./table";
 import {DatabaseTableRepository} from "./table.repository";
 import TableInitializationService from "./table.initialization.service";
+import {createPrismaClient} from "../prisma/client";
 
-// This suite deletes the inventory in the explicitly supplied test database.
-const databaseUrl = process.env.TABLE_INITIALIZATION_TEST_DATABASE_URL;
-const describeDatabase = databaseUrl ? describe : describe.skip;
-
-describeDatabase("database table inventory initialization", () => {
-    const prisma = new PrismaClient({datasourceUrl: databaseUrl});
+// This suite is destructive and therefore relies on the isolated integration-test database.
+describe("database table inventory initialization", () => {
+    const prisma = createPrismaClient(process.env.TABLE_INITIALIZATION_TEST_DATABASE_URL);
     const repository = new DatabaseTableRepository(prisma);
     const service = new TableInitializationService(repository);
 
     beforeEach(async () => {
+        await prisma.reservationTaskTable.deleteMany();
         await prisma.reservationTable.deleteMany();
         await prisma.table.deleteMany();
     });
 
     afterAll(async () => {
         try {
+            await prisma.reservationTaskTable.deleteMany();
             await prisma.reservationTable.deleteMany();
             await prisma.table.deleteMany();
         } finally {

@@ -3,6 +3,6 @@ if [ ! -f .env ]; then
   cp config/env.LOCAL .env
 fi
 npm run build
-npx prisma generate
-npx prisma migrate dev --name init
+./node_modules/.bin/prisma generate
+./node_modules/.bin/prisma migrate deploy
 node ./dist/index.js
