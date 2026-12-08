@@ -10,12 +10,14 @@ describe("database table inventory initialization", () => {
     const service = new TableInitializationService(repository);
 
     beforeEach(async () => {
+        await prisma.reservationTaskTable.deleteMany();
         await prisma.reservationTable.deleteMany();
         await prisma.table.deleteMany();
     });
 
     afterAll(async () => {
         try {
+            await prisma.reservationTaskTable.deleteMany();
             await prisma.reservationTable.deleteMany();
             await prisma.table.deleteMany();
         } finally {
