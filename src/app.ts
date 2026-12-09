@@ -2,14 +2,14 @@ import {Link, ResponseBody} from "./http/responsebody";
 import "dotenv/config";
 import {
   changeTableStatusRoute,
-  completeTableTaskRoute,
+  completeReservationTaskRoute,
   configuration,
   createAvailabilityRoute,
   createCalendarRoute,
   createReservationRoute,
+  getReservationTasksRoute,
   getReservationsRoute,
-  getTablesRoute,
-  getTableTasksRoute
+  getTablesRoute
 } from "./routes";
 import {DatabaseTableRepository} from "./table/table.repository";
 import TableInitializationService from "./table/table.initialization.service";
@@ -50,8 +50,8 @@ app.get('/reservations/calendar', createCalendarRoute());
 app.get('/reservations', getReservationsRoute());
 app.get('/tables', getTablesRoute());
 app.patch('/tables/:tableId/status', changeTableStatusRoute());
-app.get('/tables/tasks', getTableTasksRoute());
-app.patch('/tables/tasks/:taskId/complete', completeTableTaskRoute());
+app.get('/tables/tasks', getReservationTasksRoute());
+app.patch('/tables/tasks/:taskId/complete', completeReservationTaskRoute());
 
 export async function startServer(tableRepository = getTableRepository()) {
   const initializationService = new TableInitializationService(tableRepository);

@@ -10,6 +10,7 @@ import {InMemoryReservationTaskRepository} from "../../src/reservationTask/reser
 import {ReservationTaskEntity, ReservationTaskType} from "../../src/reservationTask/reservationTask";
 import {Default} from "../../src/configuration/configuration";
 import {InMemoryReservationRepository} from "../../src/reservation/reservation.repository";
+import ReservationTaskService from "../../src/reservationTask/reservation.task.service";
 
 dayjs.extend(duration);
 
@@ -17,7 +18,8 @@ class TableWorld extends World {
     readonly tableRepository = new InMemoryTableRepository();
     readonly reservationRepository = new InMemoryReservationRepository();
     readonly taskRepository = new InMemoryReservationTaskRepository();
-    readonly service = new TableService(this.tableRepository, new Default(), this.reservationRepository, this.taskRepository);
+    readonly tableService = new TableService(this.tableRepository, new Default(), this.reservationRepository, this.taskRepository);
+    readonly reservationTaskService = new ReservationTaskService(this.taskRepository, this.tableRepository);
     table?: TableDto;
     saved?: Table;
     error?: Error;
@@ -35,7 +37,7 @@ const setupTaskForTable = async (
     reason: string,
     tableName: string
 ) => {
-    const savedTable = await world.service.saveTable(
+    const savedTable = await world.tableService.saveTable(
         new TableDto({
             minCapacity: 2,
             maxCapacity: 4,
@@ -65,7 +67,7 @@ Given("a table {string} with minimum capacity {int} and maximum capacity {int} p
 When("the table is saved", async function (this: TableWorld) {
     assert.ok(this.table, "A table must be created first");
     try {
-        await this.service.saveTable(this.table);
+        await this.tableService.saveTable(this.table);
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         this.error = error;
@@ -75,7 +77,7 @@ When("the table is saved", async function (this: TableWorld) {
 Then("the table is included in the table inventory with its capacity", async function (this: TableWorld) {
     assert.ifError(this.error);
     assert.ok(this.table);
-    const tables = await this.service.getAllTables();
+    const tables = await this.tableService.getAllTables();
     assert.equal(tables.length, 1);
     const saved = tables[0];
     this.saved = saved;
@@ -97,11 +99,11 @@ Then("the table is rejected with the error message {string}",
     });
 
 Then("the table inventory remains empty", async function (this: TableWorld) {
-    assert.equal((await this.service.getAllTables()).length, 0);
+    assert.equal((await this.tableService.getAllTables()).length, 0);
 });
 
 Given("an active table has a future reservation", async function (this: TableWorld) {
-    const savedTable = await this.service.saveTable(
+    const savedTable = await this.tableService.saveTable(
         new TableDto({
             minCapacity: 2,
             maxCapacity: 4,
@@ -122,7 +124,7 @@ Given("an active table has a future reservation", async function (this: TableWor
 
 When("table deactivation is prepared", async function (this: TableWorld) {
     assert.ok(this.saved, "A table with reservation must be configured first");
-    const preview = await this.service.prepareDeactivation(this.saved.id);
+    const preview = await this.tableService.prepareDeactivation(this.saved.id);
     this.deactivationPreviewCount = preview.affectedReservations.length;
 });
 
@@ -157,7 +159,7 @@ Given("a {word} table has a {word} task", async function (this: TableWorld, setu
 When("clarification is completed before status change", async function (this: TableWorld) {
     assert.ok(this.taskUnderTest, "A clarification task must be configured first");
     try {
-        await this.service.completeTask(this.taskUnderTest.id);
+        await this.reservationTaskService.completeTask(this.taskUnderTest.id);
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         this.error = error;
@@ -171,7 +173,7 @@ Then("the clarification task is rejected while status is unknown", function (thi
 
 When("the unknown table is marked as set up", async function (this: TableWorld) {
     assert.ok(this.saved, "A table must be configured first");
-    await this.service.updateTable(this.saved.id, {
+    await this.tableService.updateTable(this.saved.id, {
         name: this.saved.name,
         isActive: true,
         setupStatus: "SET_UP",
@@ -183,7 +185,7 @@ When("clarification is completed after status change", async function (this: Tab
     assert.ok(this.taskUnderTest, "A clarification task must be configured first");
     this.error = undefined;
     try {
-        await this.service.completeTask(this.taskUnderTest.id);
+        await this.reservationTaskService.completeTask(this.taskUnderTest.id);
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         this.error = error;
@@ -193,7 +195,7 @@ When("clarification is completed after status change", async function (this: Tab
 Then("the clarification task is completed", async function (this: TableWorld) {
     assert.equal(this.error, undefined);
     assert.ok(this.taskUnderTest, "A clarification task must be configured first");
-    const tasks = await this.service.listTasks();
+    const tasks = await this.reservationTaskService.listTasks();
     const task = tasks.find(entry => entry.id === this.taskUnderTest?.id);
     assert.ok(task, "Task must exist");
     assert.equal(task.status, "DONE");
@@ -213,7 +215,7 @@ Given("a stored table has a preparation task", async function (this: TableWorld)
 When("preparation is completed before status change", async function (this: TableWorld) {
     assert.ok(this.taskUnderTest, "A preparation task must be configured first");
     try {
-        await this.service.completeTask(this.taskUnderTest.id);
+        await this.reservationTaskService.completeTask(this.taskUnderTest.id);
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         this.error = error;
@@ -227,7 +229,7 @@ Then("the preparation task is rejected while table is not set up", function (thi
 
 When("the stored table is marked as set up", async function (this: TableWorld) {
     assert.ok(this.saved, "A table must be configured first");
-    await this.service.updateTable(this.saved.id, {
+    await this.tableService.updateTable(this.saved.id, {
         name: this.saved.name,
         isActive: true,
         setupStatus: "SET_UP",
@@ -239,7 +241,7 @@ When("preparation is completed after status change", async function (this: Table
     assert.ok(this.taskUnderTest, "A preparation task must be configured first");
     this.error = undefined;
     try {
-        await this.service.completeTask(this.taskUnderTest.id);
+        await this.reservationTaskService.completeTask(this.taskUnderTest.id);
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         this.error = error;
@@ -249,7 +251,7 @@ When("preparation is completed after status change", async function (this: Table
 Then("the preparation task is completed", async function (this: TableWorld) {
     assert.equal(this.error, undefined);
     assert.ok(this.taskUnderTest, "A preparation task must be configured first");
-    const tasks = await this.service.listTasks();
+    const tasks = await this.reservationTaskService.listTasks();
     const task = tasks.find(entry => entry.id === this.taskUnderTest?.id);
     assert.ok(task, "Task must exist");
     assert.equal(task.status, "DONE");

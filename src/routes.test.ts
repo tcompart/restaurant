@@ -1,12 +1,12 @@
 import {Request, Response} from 'express';
 import {
   changeTableStatusRoute,
-  completeTableTaskRoute,
+  completeReservationTaskRoute,
   createAvailabilityRoute,
   createCalendarRoute,
   createReservationRoute,
+  getReservationTasksRoute,
   getTablesRoute,
-  getTableTasksRoute
 } from "./routes";
 import {InMemoryTableRepository} from "./table/table.repository";
 import * as services from "./bootstrap/service-injection";
@@ -247,7 +247,9 @@ describe('routes', () => {
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
       expect(responseBody.table.setupStatus).toBe('SET_UP');
     });
+  });
 
+  describe('reservation task routes', () => {
     test('lists tasks in range and status', async () => {
       const [table] = await services.getTableRepository().getAll();
       await taskRepository.create({
@@ -261,7 +263,7 @@ describe('routes', () => {
       const req = createQueryRequest({status: 'OPEN', from: '2030-01-15T11:00:00.000Z', to: '2030-01-15T13:00:00.000Z'});
       const res = createResponse();
 
-      await getTableTasksRoute()(req, res);
+      await getReservationTasksRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
@@ -282,7 +284,7 @@ describe('routes', () => {
       const req = {params: {taskId: task.id}} as unknown as Request;
       const res = createResponse();
 
-      await completeTableTaskRoute()(req, res);
+      await completeReservationTaskRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
