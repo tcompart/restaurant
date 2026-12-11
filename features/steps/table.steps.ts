@@ -1,11 +1,12 @@
-import {Given, Then, When, setWorldConstructor, World} from "@cucumber/cucumber";
+import {Given, setWorldConstructor, Then, When, World} from "@cucumber/cucumber";
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
 import {InMemoryTableRepository} from "../../src/table/table.repository";
 import TableService from "../../src/table/table.service";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
-import {ReservationDTO} from "../../src/reservation/reservation";
+import {ReservationDTO, ReservationImpl} from "../../src/reservation/reservation";
+import ReservationService from "../../src/reservation/reservation.service";
 import {InMemoryReservationTaskRepository} from "../../src/reservationTask/reservation.task.repository";
 import {ReservationTaskEntity, ReservationTaskType} from "../../src/reservationTask/reservationTask";
 import {Default} from "../../src/configuration/configuration";
@@ -18,13 +19,15 @@ class TableWorld extends World {
     readonly tableRepository = new InMemoryTableRepository();
     readonly reservationRepository = new InMemoryReservationRepository();
     readonly taskRepository = new InMemoryReservationTaskRepository();
-    readonly tableService = new TableService(this.tableRepository, new Default(), this.reservationRepository, this.taskRepository);
-    readonly reservationTaskService = new ReservationTaskService(this.taskRepository, this.tableRepository);
+    readonly tableService = new TableService(this.tableRepository, new Default(), this.reservationRepository);
+    readonly reservationTaskService = new ReservationTaskService(this.taskRepository, this.tableRepository, this.reservationRepository);
+    readonly reservationService = new ReservationService(this.reservationRepository, this.tableRepository, new Default(), this.taskRepository);
     table?: TableDto;
     saved?: Table;
     error?: Error;
     deactivationPreviewCount = 0;
     taskUnderTest?: ReservationTaskEntity;
+    reservationUnderTest?: ReservationImpl;
 }
 
 setWorldConstructor(TableWorld);
@@ -61,7 +64,15 @@ const setupTaskForTable = async (
 
 Given("a table {string} with minimum capacity {int} and maximum capacity {int} people",
     function (this: TableWorld, name: string, min: number, max: number) {
-        this.table = new TableDto({minCapacity: min, maxCapacity: max, name, communityTable: false, shape: "square", isActive: true, setupStatus: "UNKNOWN"});
+        this.table = new TableDto({
+            minCapacity: min,
+            maxCapacity: max,
+            name,
+            communityTable: false,
+            shape: "square",
+            isActive: true,
+            setupStatus: "UNKNOWN"
+        });
     });
 
 When("the table is saved", async function (this: TableWorld) {
@@ -257,3 +268,103 @@ Then("the preparation task is completed", async function (this: TableWorld) {
     assert.equal(task.status, "DONE");
 });
 
+Given("a reservation requires {int} combined tables at {int}:{int}", async function (
+    this: TableWorld, tableCount: number, hours: number, minutes: number
+) {
+    await Promise.all(Array.from({length: tableCount}, (_, index) => this.tableService.saveTable(new TableDto({
+        minCapacity: 1,
+        maxCapacity: 2,
+        name: `Combination table ${index + 1}`,
+        shape: "square",
+        setupStatus: "SET_UP"
+    }))));
+
+    const at = new Date(2030, 0, 15, hours, minutes);
+    this.reservationUnderTest = new ReservationImpl(at, "combination@example.com", "Guest", tableCount * 2);
+    await this.reservationService.applyReservation(this.reservationUnderTest);
+    const tasks = await this.taskRepository.list();
+    this.taskUnderTest = tasks.find(task =>
+        task.reservationId === this.reservationUnderTest?.id && task.taskType === "PREPARE_COMBINATION"
+    );
+    assert.ok(this.taskUnderTest, "A combination task must be created for the reservation");
+});
+
+Given("a {string} task exists for that reservation", async function (this: TableWorld, taskType: string) {
+    assert.ok(this.reservationUnderTest);
+    const tasks = await this.taskRepository.list();
+    assert.ok(tasks.some(task => task.reservationId === this.reservationUnderTest?.id && task.taskType === taskType));
+});
+
+Given("the task references {int} tables", function (this: TableWorld, tableCount: number) {
+    assert.ok(this.taskUnderTest);
+    assert.equal(new Set(this.taskUnderTest.tableIds).size, tableCount);
+    assert.equal(this.taskUnderTest.tableIds.length, tableCount);
+});
+
+Given("one involved table has setup status {string}", async function (this: TableWorld, setupStatus: string) {
+    assert.ok(this.taskUnderTest);
+    const table = await this.tableRepository.getById(this.taskUnderTest.tableIds[0]);
+    assert.ok(table);
+    await this.tableService.updateTable(table.id, {
+        name: table.name,
+        isActive: table.isActive,
+        setupStatus,
+        reason: "Changed by staff"
+    });
+});
+
+Given("one involved table is still occupied at task completion time", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest);
+    await this.reservationRepository.create(new ReservationDTO(
+        this.taskUnderTest.dueAt.toISOString(),
+        "occupied@example.com",
+        "Other guest",
+        2,
+        [{tableId: this.taskUnderTest.tableIds[0]}]
+    ));
+});
+
+Given("all involved tables have setup status {string}", async function (this: TableWorld, setupStatus: string) {
+    assert.ok(this.taskUnderTest);
+    const tables = await Promise.all(this.taskUnderTest.tableIds.map(id => this.tableRepository.getById(id)));
+    assert.ok(tables.length > 0);
+    for (const table of tables) {
+        assert.ok(table);
+        assert.equal(table.setupStatus, setupStatus);
+    }
+});
+
+Given("all involved tables are free at task completion time", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest);
+    const task = this.taskUnderTest;
+    const reservations = await this.reservationRepository.read(task.dueAt);
+    assert.ok(reservations.every(reservation =>
+        reservation.id === task.reservationId ||
+        !(reservation.tables ?? []).some(link => task.tableIds.includes(link.tableId))
+    ));
+});
+
+When("the combination task is completed", async function (this: TableWorld) {
+    assert.ok(this.taskUnderTest);
+    try {
+        await this.reservationTaskService.completeTask(this.taskUnderTest.id);
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.error = error;
+    }
+});
+
+Then("completion is rejected with {string}", async function (this: TableWorld, message: string) {
+    assert.ok(this.error, "Task completion should have been rejected");
+    assert.equal(this.error.message, message);
+    assert.ok(this.taskUnderTest);
+    const tasks = await this.taskRepository.list();
+    assert.equal(tasks.find(task => task.id === this.taskUnderTest?.id)?.status, "OPEN");
+});
+
+Then("the combination task is marked as completed", async function (this: TableWorld) {
+    assert.ifError(this.error);
+    assert.ok(this.taskUnderTest);
+    const tasks = await this.taskRepository.list();
+    assert.equal(tasks.find(task => task.id === this.taskUnderTest?.id)?.status, "DONE");
+});

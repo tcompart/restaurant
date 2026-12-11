@@ -61,7 +61,17 @@ export class InMemoryReservationRepository extends Array<ReservationImpl> implem
         ).map(r => new ReservationDTO(r.at.toISOString(), r.email, r.name, r.quantity, r.tables));
         const reservation = decide(existing);
         if (!reservation) return Promise.resolve(false);
-        this.push(new ReservationImpl(reservation.at, reservation.email, reservation.name, reservation.quantity, tableIds.map(tableId => ({tableId: tableId.tableId}))));
+        const saved = new ReservationImpl(
+            reservation.at,
+            reservation.email,
+            reservation.name,
+            reservation.quantity,
+            tableIds.map(tableId => ({tableId: tableId.tableId}))
+        );
+        if (reservation.id) {
+            saved.id = reservation.id;
+        }
+        this.push(saved);
         return Promise.resolve(true);
     }
 

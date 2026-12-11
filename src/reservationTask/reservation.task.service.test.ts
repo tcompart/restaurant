@@ -2,12 +2,15 @@ import ReservationTaskService from "./reservation.task.service";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
 import {InMemoryTableRepository} from "../table/table.repository";
 import {TableDto, TableSetupStatus} from "../table/table";
+import {InMemoryReservationRepository} from "../reservation/reservation.repository";
+import {ReservationDTO} from "../reservation/reservation";
 
 const createFixture = () => {
     const taskRepository = new InMemoryReservationTaskRepository();
     const tableRepository = new InMemoryTableRepository();
-    const service = new ReservationTaskService(taskRepository, tableRepository);
-    return {taskRepository, tableRepository, service};
+    const reservationRepository = new InMemoryReservationRepository();
+    const service = new ReservationTaskService(taskRepository, tableRepository, reservationRepository);
+    return {taskRepository, tableRepository, reservationRepository, service};
 };
 
 const createStoredTable = async (
@@ -28,6 +31,7 @@ const createStoredTable = async (
 }));
 
 describe("ReservationTaskService", () => {
+
     test("lists tasks by status and dueAt range", async () => {
         const {service, taskRepository, tableRepository} = createFixture();
         const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
@@ -59,41 +63,6 @@ describe("ReservationTaskService", () => {
         expect(tasks[0].reservationId).toBe("reservation-2");
     });
 
-    test("rejects invalid from filter", async () => {
-        const {service} = createFixture();
-
-        await expect(service.listTasks({from: "not-a-date"})).rejects.toThrow("from must be a valid ISO date");
-    });
-
-    test("rejects invalid to filter", async () => {
-        const {service} = createFixture();
-
-        await expect(service.listTasks({to: "not-a-date"})).rejects.toThrow("to must be a valid ISO date");
-    });
-
-    test("throws when completing unknown task", async () => {
-        const {service} = createFixture();
-
-        await expect(service.completeTask("missing-task")).rejects.toThrow("Task not found or already done");
-    });
-
-    test("blocks clarification completion while table is UNKNOWN", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch 11"});
-
-        const task = await taskRepository.create({
-            reservationId: "reservation-3",
-            tableIds: [table.id],
-            taskType: "CLARIFY_TABLE_STATUS",
-            reason: "Clarify setup status",
-            dueAt: new Date("2030-01-15T12:00:00.000Z"),
-            createdBy: "system"
-        });
-
-        await expect(service.completeTask(task.id))
-            .rejects.toThrow("Cannot complete clarification task while table status is UNKNOWN");
-    });
-
     test("completes clarification after table status is resolved", async () => {
         const {service, taskRepository, tableRepository} = createFixture();
         const table = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch 12"});
@@ -119,25 +88,9 @@ describe("ReservationTaskService", () => {
         expect(completed.version).toBe(2);
     });
 
-    test("blocks preparation completion while table is not SET_UP", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch 13"});
-
-        const task = await taskRepository.create({
-            reservationId: "reservation-5",
-            tableIds: [table.id],
-            taskType: "PREPARE_TABLE",
-            reason: "Prepare table",
-            dueAt: new Date("2030-01-15T12:00:00.000Z"),
-            createdBy: "system"
-        });
-
-        await expect(service.completeTask(task.id))
-            .rejects.toThrow("Cannot complete preparation task while table status is not SET_UP");
-    });
-
     test("completes preparation task once table is SET_UP", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
+        const {service, taskRepository, tableRepository, reservationRepository} = createFixture();
+        const readReservations = jest.spyOn(reservationRepository, "read");
         const table = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch 14"});
 
         const task = await taskRepository.create({
@@ -159,10 +112,65 @@ describe("ReservationTaskService", () => {
         const completed = await service.completeTask(task.id);
         expect(completed.status).toBe("DONE");
         expect(completed.version).toBe(2);
+        expect(readReservations).not.toHaveBeenCalled();
     });
 
-    test("allows combination completion without table setup precondition", async () => {
+    test("completes combination task when all tables are SET_UP and free", async () => {
         const {service, taskRepository, tableRepository} = createFixture();
+        const tableA = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch E"});
+        const tableB = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch F"});
+
+        const task = await taskRepository.create({
+            reservationId: "reservation-9",
+            tableIds: [tableA.id, tableB.id],
+            taskType: "PREPARE_COMBINATION",
+            reason: "Combine tables",
+            dueAt: new Date("2030-01-15T12:00:00.000Z"),
+            createdBy: "system"
+        });
+
+        const completed = await service.completeTask(task.id);
+        expect(completed.status).toBe("DONE");
+    });
+
+    test("blocks clarification completion while table is UNKNOWN", async () => {
+        const {service, taskRepository, tableRepository} = createFixture();
+        const table = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch 11"});
+
+        const task = await taskRepository.create({
+            reservationId: "reservation-3",
+            tableIds: [table.id],
+            taskType: "CLARIFY_TABLE_STATUS",
+            reason: "Clarify setup status",
+            dueAt: new Date("2030-01-15T12:00:00.000Z"),
+            createdBy: "system"
+        });
+
+        await expect(service.completeTask(task.id))
+            .rejects.toThrow("Cannot complete clarification task while table status is UNKNOWN");
+    });
+
+    test("blocks preparation completion while table is not SET_UP", async () => {
+        const {service, taskRepository, tableRepository} = createFixture();
+        const table = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch 13"});
+
+        const task = await taskRepository.create({
+            reservationId: "reservation-5",
+            tableIds: [table.id],
+            taskType: "PREPARE_TABLE",
+            reason: "Prepare table",
+            dueAt: new Date("2030-01-15T12:00:00.000Z"),
+            createdBy: "system"
+        });
+
+        await expect(service.completeTask(task.id))
+            .rejects.toThrow("Cannot complete preparation task while table status is not SET_UP");
+    });
+
+    test("blocks combination completion while any table is not SET_UP", async () => {
+        const {service, taskRepository, tableRepository, reservationRepository} = createFixture();
+        const readReservations = jest.spyOn(reservationRepository, "read");
+        const complete = jest.spyOn(taskRepository, "complete");
         const tableA = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch A"});
         const tableB = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch B"});
 
@@ -175,15 +183,48 @@ describe("ReservationTaskService", () => {
             createdBy: "system"
         });
 
-        const completed = await service.completeTask(task.id);
-        expect(completed.status).toBe("DONE");
+        await expect(service.completeTask(task.id))
+            .rejects.toThrow("Cannot complete combination task while any table is not SET_UP");
+        expect(readReservations).not.toHaveBeenCalled();
+        expect(complete).not.toHaveBeenCalled();
+    });
+
+    test("blocks combination completion while any table is occupied", async () => {
+        const {service, taskRepository, tableRepository, reservationRepository} = createFixture();
+        const readReservations = jest.spyOn(reservationRepository, "read");
+        const complete = jest.spyOn(taskRepository, "complete");
+        const tableA = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch C"});
+        const tableB = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch D"});
+
+        const dueAt = new Date("2030-01-15T12:00:00.000Z");
+        const task = await taskRepository.create({
+            reservationId: "reservation-8",
+            tableIds: [tableA.id, tableB.id],
+            taskType: "PREPARE_COMBINATION",
+            reason: "Combine tables",
+            dueAt,
+            createdBy: "system"
+        });
+
+        await reservationRepository.create(new ReservationDTO(
+            dueAt.toISOString(),
+            "occupied@example.com",
+            "Occupied",
+            2,
+            [{tableId: tableA.id}]
+        ));
+
+        await expect(service.completeTask(task.id))
+            .rejects.toThrow("Cannot complete combination task while any table is occupied");
+        expect(readReservations).toHaveBeenCalledWith(dueAt);
+        expect(complete).not.toHaveBeenCalled();
     });
 
     test("rejects second completion of already done task", async () => {
         const {service, taskRepository, tableRepository} = createFixture();
         const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
         const task = await taskRepository.create({
-            reservationId: "reservation-8",
+            reservationId: "reservation-10",
             tableIds: [table.id],
             taskType: "PREPARE_TABLE",
             reason: "Prepare table",
@@ -195,5 +236,22 @@ describe("ReservationTaskService", () => {
 
         await expect(service.completeTask(task.id)).rejects.toThrow("Task not found or already done");
     });
-});
 
+    test("rejects invalid from filter", async () => {
+        const {service} = createFixture();
+
+        await expect(service.listTasks({from: "not-a-date"})).rejects.toThrow("from must be a valid ISO date");
+    });
+
+    test("rejects invalid to filter", async () => {
+        const {service} = createFixture();
+
+        await expect(service.listTasks({to: "not-a-date"})).rejects.toThrow("to must be a valid ISO date");
+    });
+
+    test("throws when completing unknown task", async () => {
+        const {service} = createFixture();
+
+        await expect(service.completeTask("missing-task")).rejects.toThrow("Task not found or already done");
+    });
+});

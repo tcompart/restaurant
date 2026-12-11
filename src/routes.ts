@@ -32,9 +32,10 @@ export function getTableController(
 
 export function getReservationTaskController(
     taskRepo = getReservationTaskRepository(),
-    tableRepo = getTableRepository()
+    tableRepo = getTableRepository(),
+    reservationRepo = getReservationRepository()
 ) {
-    return new ReservationTaskController(new ReservationTaskService(taskRepo, tableRepo));
+    return new ReservationTaskController(new ReservationTaskService(taskRepo, tableRepo, reservationRepo));
 }
 
 export function createReservationRoute() {
