@@ -39,6 +39,7 @@ Die Historie wird als Event-Stream pro Tisch gefuehrt. Der aktuelle Zustand eine
 
 **MVP Event Types (stabil und aggregierbar):**
 
+- `TABLE_STATUS_INITIALIZED`
 - `TABLE_ACTIVATED`
 - `TABLE_DEACTIVATED`
 - `TABLE_SETUP_STATUS_CHANGED`
@@ -59,7 +60,7 @@ Die Historie wird als Event-Stream pro Tisch gefuehrt. Der aktuelle Zustand eine
 - `tableId`
 - `eventType`
 - `reasonCode`
-- `version` (monoton pro `tableId`)
+- `version` (beginnend bei 1, monoton pro `tableId`; eindeutige Kombination aus `tableId` und `version`)
 - `occurredAt` (fachlicher Zeitpunkt)
 - `createdAt` (technischer Schreibzeitpunkt)
 - `createdBy`
@@ -67,11 +68,15 @@ Die Historie wird als Event-Stream pro Tisch gefuehrt. Der aktuelle Zustand eine
 
 **Beispiel-Payloads (MVP):**
 
+- `TABLE_STATUS_INITIALIZED`:
+  - `{ "isActive": true, "setupStatus": "UNKNOWN" }`
 - `TABLE_DEACTIVATED`:
   - `{ "isActive": false, "note": "Safety issue observed" }`
 - `TABLE_SETUP_STATUS_CHANGED`:
   - `{ "from": "SET_UP", "to": "BROKEN", "note": "Leg unstable" }`
   - `{ "from": "SET_UP", "to": "STORED", "note": "Moved to storage after service" }`
+
+Das initiale Event bildet den Ausgangszustand der beiden Statusfelder ab. Bestehende Tische benoetigen bei der Einfuehrung einen entsprechenden Ausgangseintrag; der Schemaentwurf allein erzeugt noch keine Events. Alle spaeteren Statusaenderungen und die Aktualisierung der Projektion muessen atomar erfolgen. Parallele Schreibvorgaenge muessen gegen dieselbe erwartete Stream-Version abgesichert werden; der Unique-Constraint allein garantiert keine lueckenlose Folge.
 
 **Regel fuer Kombinationen / Aufloesung:**
 
