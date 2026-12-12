@@ -12,6 +12,13 @@ import {ReservationTaskEntity, ReservationTaskType} from "../../src/reservationT
 import {Default} from "../../src/configuration/configuration";
 import {InMemoryReservationRepository} from "../../src/reservation/reservation.repository";
 import ReservationTaskService from "../../src/reservationTask/reservation.task.service";
+import {ReservationTaskBlockedError} from "../../src/error/errorHandling";
+
+function blockerMessages(error: Error): string[] {
+    return error instanceof ReservationTaskBlockedError
+        ? error.blockedHints.map(hint => hint.message)
+        : [error.message];
+}
 
 dayjs.extend(duration);
 
@@ -179,7 +186,7 @@ When("clarification is completed before status change", async function (this: Ta
 
 Then("the clarification task is rejected while status is unknown", function (this: TableWorld) {
     assert.ok(this.error, "Task completion should have been rejected");
-    assert.equal(this.error.message, "Cannot complete clarification task while table status is UNKNOWN");
+    assert.deepEqual(blockerMessages(this.error), ["Cannot complete clarification task while table status is UNKNOWN"]);
 });
 
 When("the unknown table is marked as set up", async function (this: TableWorld) {
@@ -235,7 +242,7 @@ When("preparation is completed before status change", async function (this: Tabl
 
 Then("the preparation task is rejected while table is not set up", function (this: TableWorld) {
     assert.ok(this.error, "Task completion should have been rejected");
-    assert.equal(this.error.message, "Cannot complete preparation task while table status is not SET_UP");
+    assert.deepEqual(blockerMessages(this.error), ["Cannot complete preparation task while table status is not SET_UP"]);
 });
 
 When("the stored table is marked as set up", async function (this: TableWorld) {
@@ -356,7 +363,7 @@ When("the combination task is completed", async function (this: TableWorld) {
 
 Then("completion is rejected with {string}", async function (this: TableWorld, message: string) {
     assert.ok(this.error, "Task completion should have been rejected");
-    assert.equal(this.error.message, message);
+    assert.deepEqual(blockerMessages(this.error), [message]);
     assert.ok(this.taskUnderTest);
     const tasks = await this.taskRepository.list();
     assert.equal(tasks.find(task => task.id === this.taskUnderTest?.id)?.status, "OPEN");

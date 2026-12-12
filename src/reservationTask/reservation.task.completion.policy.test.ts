@@ -23,22 +23,26 @@ describe("ReservationTaskCompletionPolicy", () => {
         tables: tableIds.map(tableId => ({tableId}))
     });
 
+    const blockersFor = (
+        taskType: ReservationTaskType,
+        tables: (TableDto | null)[],
+        reservations: Reservation[] = []
+    ) => policy.getBlockedHints(taskFor(taskType), tables, reservations);
+
 
     test("allows clarification when no table status is UNKNOWN", () => {
-        expect(() => policy.assertTablesAllowCompletion(taskFor("CLARIFY_TABLE_STATUS"), [table("SET_UP"), table("STORED")]))
-            .not.toThrow();
+        expect(blockersFor("CLARIFY_TABLE_STATUS", [table("SET_UP"), table("STORED")])).toEqual([]);
     });
 
     test("blocks clarification when a table status is UNKNOWN", () => {
-        expect(() => policy.assertTablesAllowCompletion(taskFor("CLARIFY_TABLE_STATUS"), [table("SET_UP"), table("UNKNOWN")]))
-            .toThrow("Cannot complete clarification task while table status is UNKNOWN");
+        expect(blockersFor("CLARIFY_TABLE_STATUS", [table("SET_UP"), table("UNKNOWN")]))
+            .toEqual([expect.objectContaining({message: "Cannot complete clarification task while table status is UNKNOWN"})]);
     });
 
     test.each(["PREPARE_TABLE", "PREPARE_COMBINATION"] as const)(
         "allows %s when all tables are SET_UP",
         taskType => {
-            expect(() => policy.assertTablesAllowCompletion(taskFor(taskType), [table("SET_UP"), table("SET_UP")]))
-                .not.toThrow();
+            expect(blockersFor(taskType, [table("SET_UP"), table("SET_UP")])).toEqual([]);
         }
     );
 
@@ -46,27 +50,27 @@ describe("ReservationTaskCompletionPolicy", () => {
         ["PREPARE_TABLE", "Cannot complete preparation task while table status is not SET_UP"],
         ["PREPARE_COMBINATION", "Cannot complete combination task while any table is not SET_UP"]
     ] as const)("blocks %s when a table is not SET_UP or missing", (taskType, message) => {
-        expect(() => policy.assertTablesAllowCompletion(taskFor(taskType), [table("SET_UP"), table("STORED")]))
-            .toThrow(message);
-        expect(() => policy.assertTablesAllowCompletion(taskFor(taskType), [table("SET_UP"), null]))
-            .toThrow(message);
+        expect(blockersFor(taskType, [table("SET_UP"), table("STORED")]))
+            .toEqual([expect.objectContaining({message})]);
+        expect(blockersFor(taskType, [table("SET_UP"), null]))
+            .toEqual([expect.objectContaining({message})]);
     });
 
     test("preserves clarification behavior for a missing table", () => {
-        expect(() => policy.assertTablesAllowCompletion(taskFor("CLARIFY_TABLE_STATUS"), [null])).not.toThrow();
+        expect(blockersFor("CLARIFY_TABLE_STATUS", [null])).toEqual([]);
     });
 
     test("blocks a combination when another reservation uses a participating table", () => {
-        expect(() => policy.assertCombinationReservationsAllowCompletion(taskFor("PREPARE_COMBINATION"), [
+        expect(blockersFor("PREPARE_COMBINATION", [table("SET_UP"), table("SET_UP")], [
             reservation("other-reservation", ["table-b"])
-        ])).toThrow("Cannot complete combination task while any table is occupied");
+        ])).toEqual([expect.objectContaining({message: "Cannot complete combination task while any table is occupied"})]);
     });
 
     test("allows a combination with its own reservation and unrelated or unassigned tables", () => {
-        expect(() => policy.assertCombinationReservationsAllowCompletion(taskFor("PREPARE_COMBINATION"), [
+        expect(blockersFor("PREPARE_COMBINATION", [table("SET_UP"), table("SET_UP")], [
             reservation("own-reservation", ["table-a"]),
             reservation("other-reservation", ["table-c"]),
             {...reservation("unassigned-reservation", []), tables: null}
-        ])).not.toThrow();
+        ])).toEqual([]);
     });
 });

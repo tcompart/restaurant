@@ -1,8 +1,9 @@
 import {ListReservationTaskFilter, ReservationTaskRepository} from "./reservation.task.repository";
-import {ReservationTaskEntity, ReservationTaskStatus} from "./reservationTask";
+import {ReservationTaskEntity, ReservationTaskStatus, TaskDto} from "./reservationTask";
 import {TableRepository} from "../table/table.repository";
 import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
-import {ReservationTaskCompletionPolicy} from "./reservation.task.completion.policy";
+import {CompletionBlocker, ReservationTaskCompletionPolicy} from "./reservation.task.completion.policy";
+import {ReservationTaskBlockedError} from "../error/errorHandling";
 
 export default class ReservationTaskService {
     private readonly taskRepository: ReservationTaskRepository;
@@ -20,7 +21,7 @@ export default class ReservationTaskService {
         this.reservationRepository = reservationRepository;
     }
 
-    async listTasks(filter?: { status?: ReservationTaskStatus; from?: string; to?: string }): Promise<ReservationTaskEntity[]> {
+    async listTasks(filter?: { status?: ReservationTaskStatus; from?: string; to?: string }): Promise<TaskDto[]> {
         const listFilter: ListReservationTaskFilter = {};
         if (filter?.status) listFilter.status = filter.status;
         if (filter?.from) {
@@ -33,7 +34,7 @@ export default class ReservationTaskService {
             if (Number.isNaN(to.getTime())) throw new Error("to must be a valid ISO date");
             listFilter.to = to;
         }
-        return this.taskRepository.list(listFilter);
+        return Promise.all((await this.taskRepository.list(listFilter)).map(task => this.toTaskDto(task)));
     }
 
     async completeTask(taskId: string): Promise<ReservationTaskEntity> {
@@ -43,17 +44,46 @@ export default class ReservationTaskService {
         }
 
         const tables = await Promise.all(task.tableIds.map(tableId => this.tableRepository.getById(tableId)));
-        this.completionPolicy.assertTablesAllowCompletion(task, tables);
-        if (task.taskType === "PREPARE_COMBINATION") {
+        let blockedHints = this.completionPolicy.getBlockedHints(task, tables, []);
+        if (blockedHints.length === 0 && task.taskType === "PREPARE_COMBINATION") {
             const reservations = await this.reservationRepository.read(task.dueAt);
-            this.completionPolicy.assertCombinationReservationsAllowCompletion(task, reservations);
+            blockedHints = this.completionPolicy.getBlockedHints(task, tables, reservations);
+        }
+
+        if (blockedHints.length > 0) {
+            throw new ReservationTaskBlockedError(blockedHints);
         }
 
         const completed = await this.taskRepository.complete(taskId, undefined);
         if (!completed) {
             throw new Error("Task not found or already done");
         }
-        return completed;
+        return completed
+    }
+
+    async toTaskDto(task: ReservationTaskEntity, blockedHints?: CompletionBlocker[]): Promise<TaskDto> {
+        if (!blockedHints) {
+            const tables = await Promise.all(task.tableIds.map(tableId => this.tableRepository.getById(tableId)));
+            blockedHints = this.completionPolicy.getBlockedHints(task, tables, []);
+            if (blockedHints.length === 0 && task.taskType === "PREPARE_COMBINATION") {
+                const reservations = await this.reservationRepository.read(task.dueAt);
+                blockedHints = this.completionPolicy.getBlockedHints(task, tables, reservations);
+            }
+        }
+        return {
+            id: task.id,
+            reservationId: task.reservationId,
+            tableIds: task.tableIds,
+            taskType: task.taskType,
+            status: task.status,
+            reason: task.reason,
+            dueAt: task.dueAt.toISOString(),
+            note: task.note,
+            createdBy: task.createdBy,
+            createdAt: task.createdAt.toISOString(),
+            version: task.version,
+            blockedHints: blockedHints
+        };
     }
 
 }

@@ -9,7 +9,7 @@ import {
     getReservationTaskRepository,
     getTableRepository
 } from "./bootstrap/service-injection";
-import {BadRequest, ErrorHandling} from "./error/errorHandling";
+import {BadRequest, ErrorHandling, ReservationTaskBlockedError} from "./error/errorHandling";
 import ReservationTaskService from "./reservationTask/reservation.task.service";
 
 
@@ -181,8 +181,12 @@ export function completeReservationTaskRoute() {
             res.status(200);
             res.send(JSON.stringify({task}));
         } catch (error) {
+            if (error instanceof ReservationTaskBlockedError) {
+                res.setHeader('Content-Type', 'application/json;charset=utf-8');
+                res.status(409);
+                return res.send(JSON.stringify({blockedHints: error.blockedHints}));
+            }
             return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
         }
     };
 }
-

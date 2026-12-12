@@ -1,4 +1,5 @@
 import {Response} from 'express';
+import {CompletionBlocker} from "../reservationTask/reservation.task.completion.policy";
 
 class BaseError extends Error {
     constructor(message: string) {
@@ -52,6 +53,16 @@ export class TableNotAvailableError extends BaseError {
 
     message: string;
     name: string;
+}
+
+export class ReservationTaskBlockedError extends BaseError {
+    readonly blockedHints: CompletionBlocker[];
+
+    constructor(blockedHints: CompletionBlocker[]) {
+        super("Task cannot be completed due to blockers");
+        this.name = "ReservationTaskBlockedError";
+        this.blockedHints = blockedHints;
+    }
 }
 
 export class ErrorHandling {

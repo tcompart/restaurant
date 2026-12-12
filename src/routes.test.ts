@@ -290,5 +290,38 @@ describe('routes', () => {
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
       expect(responseBody.task.status).toBe('DONE');
     });
+
+    test('returns blockedHints when task completion is blocked', async () => {
+      const [table] = await services.getTableRepository().getAll();
+      const task = await taskRepository.create({
+        reservationId: 'reservation-3',
+        tableIds: [table.id],
+        taskType: 'PREPARE_TABLE',
+        reason: 'Prepare table',
+        dueAt: new Date('2030-01-15T12:00:00.000Z'),
+        createdBy: 'system'
+      });
+
+      const storedTable = await services.getTableRepository().getById(table.id);
+      if (!storedTable) {
+        throw new Error('Table not found');
+      }
+      storedTable.setupStatus = 'STORED';
+      await services.getTableRepository().upsert(storedTable);
+
+      const req = {params: {taskId: task.id}} as unknown as Request;
+      const res = createResponse();
+
+      await completeReservationTaskRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.blockedHints).toEqual([
+        expect.objectContaining({
+          code: 'TABLE_NOT_SET_UP',
+          tableIds: [table.id]
+        })
+      ]);
+    });
   });
 });

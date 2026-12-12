@@ -1,5 +1,5 @@
 import ReservationTaskService from "./reservation.task.service";
-import {ReservationTaskEntity, ReservationTaskStatus} from "./reservationTask";
+import {ReservationTaskEntity, ReservationTaskStatus, TaskDto} from "./reservationTask";
 
 export interface ListReservationTaskRequest {
     status?: ReservationTaskStatus;
@@ -14,7 +14,7 @@ export class ReservationTaskController {
         this._service = service;
     }
 
-    listTasks(requestBody?: ListReservationTaskRequest): Promise<ReservationTaskEntity[]> {
+    listTasks(requestBody?: ListReservationTaskRequest): Promise<TaskDto[]> {
         return this._service.listTasks(requestBody);
     }
 

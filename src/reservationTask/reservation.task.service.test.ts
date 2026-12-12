@@ -4,6 +4,7 @@ import {InMemoryTableRepository} from "../table/table.repository";
 import {TableDto, TableSetupStatus} from "../table/table";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";
 import {ReservationDTO} from "../reservation/reservation";
+import {ReservationTaskBlockedError} from "../error/errorHandling";
 
 const createFixture = () => {
     const taskRepository = new InMemoryReservationTaskRepository();
@@ -31,6 +32,16 @@ const createStoredTable = async (
 }));
 
 describe("ReservationTaskService", () => {
+
+    const expectBlockedHints = async (
+        completion: Promise<unknown>,
+        expected: Array<Partial<{ code: string; tableIds: string[]; message: string }>>
+    ) => {
+        await expect(completion).rejects.toBeInstanceOf(ReservationTaskBlockedError);
+        await expect(completion).rejects.toMatchObject({
+            blockedHints: expected.map(hint => expect.objectContaining(hint))
+        });
+    };
 
     test("lists tasks by status and dueAt range", async () => {
         const {service, taskRepository, tableRepository} = createFixture();
@@ -146,8 +157,10 @@ describe("ReservationTaskService", () => {
             createdBy: "system"
         });
 
-        await expect(service.completeTask(task.id))
-            .rejects.toThrow("Cannot complete clarification task while table status is UNKNOWN");
+        await expectBlockedHints(service.completeTask(task.id), [{
+            code: "TABLE_STATUS_UNKNOWN",
+            tableIds: [table.id]
+        }]);
     });
 
     test("blocks preparation completion while table is not SET_UP", async () => {
@@ -163,8 +176,10 @@ describe("ReservationTaskService", () => {
             createdBy: "system"
         });
 
-        await expect(service.completeTask(task.id))
-            .rejects.toThrow("Cannot complete preparation task while table status is not SET_UP");
+        await expectBlockedHints(service.completeTask(task.id), [{
+            code: "TABLE_NOT_SET_UP",
+            tableIds: [table.id]
+        }]);
     });
 
     test("blocks combination completion while any table is not SET_UP", async () => {
@@ -183,8 +198,10 @@ describe("ReservationTaskService", () => {
             createdBy: "system"
         });
 
-        await expect(service.completeTask(task.id))
-            .rejects.toThrow("Cannot complete combination task while any table is not SET_UP");
+        await expectBlockedHints(service.completeTask(task.id), [{
+            code: "TABLE_NOT_SET_UP",
+            tableIds: [tableA.id, tableB.id]
+        }]);
         expect(readReservations).not.toHaveBeenCalled();
         expect(complete).not.toHaveBeenCalled();
     });
@@ -214,8 +231,10 @@ describe("ReservationTaskService", () => {
             [{tableId: tableA.id}]
         ));
 
-        await expect(service.completeTask(task.id))
-            .rejects.toThrow("Cannot complete combination task while any table is occupied");
+        await expectBlockedHints(service.completeTask(task.id), [{
+            code: "TABLE_OCCUPIED",
+            tableIds: [tableA.id, tableB.id]
+        }]);
         expect(readReservations).toHaveBeenCalledWith(dueAt);
         expect(complete).not.toHaveBeenCalled();
     });

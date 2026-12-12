@@ -3,6 +3,7 @@ import ReservationTaskService from "./reservation.task.service";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
 import {InMemoryTableRepository} from "../table/table.repository";
 import {TableDto, TableSetupStatus} from "../table/table";
+import {ReservationTaskBlockedError} from "../error/errorHandling";
 
 const createFixture = () => {
     const taskRepository = new InMemoryReservationTaskRepository();
@@ -29,6 +30,16 @@ const createStoredTable = async (
 }));
 
 describe("ReservationTaskController", () => {
+    const expectBlockedHints = async (
+        completion: Promise<unknown>,
+        expected: Array<Partial<{ code: string; tableIds: string[]; message: string }>>
+    ) => {
+        await expect(completion).rejects.toBeInstanceOf(ReservationTaskBlockedError);
+        await expect(completion).rejects.toMatchObject({
+            blockedHints: expected.map(hint => expect.objectContaining(hint))
+        });
+    };
+
     test("lists only open tasks when requested", async () => {
         const {tableRepository, controller, taskRepository} = createFixture();
         const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
@@ -124,8 +135,10 @@ describe("ReservationTaskController", () => {
             createdBy: "system"
         });
 
-        await expect(controller.completeTask(task.id))
-            .rejects.toThrow("Cannot complete clarification task while table status is UNKNOWN");
+        await expectBlockedHints(controller.completeTask(task.id), [{
+            code: "TABLE_STATUS_UNKNOWN",
+            tableIds: [table.id]
+        }]);
 
         const updatedTable = await tableRepository.getById(table.id);
         if (!updatedTable) {
@@ -151,8 +164,10 @@ describe("ReservationTaskController", () => {
             createdBy: "system"
         });
 
-        await expect(controller.completeTask(task.id))
-            .rejects.toThrow("Cannot complete preparation task while table status is not SET_UP");
+        await expectBlockedHints(controller.completeTask(task.id), [{
+            code: "TABLE_NOT_SET_UP",
+            tableIds: [table.id]
+        }]);
 
         const updatedTable = await tableRepository.getById(table.id);
         if (!updatedTable) {
@@ -165,4 +180,3 @@ describe("ReservationTaskController", () => {
         expect(completed.status).toBe("DONE");
     });
 });
-
