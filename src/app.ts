@@ -11,7 +11,6 @@ import {
   getReservationsRoute,
   getTablesRoute
 } from "./routes";
-import {DatabaseTableRepository} from "./table/table.repository";
 import TableInitializationService from "./table/table.initialization.service";
 require('node:events').EventEmitter.defaultMaxListeners = 15;
 
@@ -19,16 +18,17 @@ const express = require('express')
 const bodyParser = require('body-parser')
 
 import os from "node:os";
-import {getTableRepository} from "./bootstrap/service-injection";
+import {closeDatabaseConnections, getTableRepository} from "./bootstrap/service-injection";
+import {getPort, isProduction} from "./bootstrap/environment";
 
 const app = express()
 app.disable("x-powered-by");
 app.use(bodyParser.json())
-const port = `${process.env.PORT}`;
+const port = getPort();
 
 function buildHost(s: string): string {
   s = s.toLowerCase();
-  return `${process.env.NODE_ENV === 'prod' ? 'https' : 'http' }://${s}:${port}`;
+  return `${isProduction() ? 'https' : 'http' }://${s}:${port}`;
 }
 
 const host = buildHost(os.hostname());
@@ -55,13 +55,7 @@ app.patch('/tables/tasks/:taskId/complete', completeReservationTaskRoute());
 
 export async function startServer(tableRepository = getTableRepository()) {
   const initializationService = new TableInitializationService(tableRepository);
-  try {
-    await initializationService.initializeTables(configuration.tables);
-  } finally {
-    if (tableRepository instanceof DatabaseTableRepository) {
-      await tableRepository.disconnect();
-    }
-  }
+  await initializationService.initializeTables(configuration.tables);
   if (shuttingDown) return;
 
   await new Promise<void>((resolve, reject) => {
@@ -78,9 +72,18 @@ export async function startServer(tableRepository = getTableRepository()) {
 function handleExit(signal: any) {
   console.log(`Received ${signal}. Closing server properly.`);
   shuttingDown = true;
-  if (!app.server) return;
+  if (!app.server) {
+    void closeDatabaseConnections();
+    return;
+  }
   app.server.close(function () {
     console.log('HTTP server closed');
+    closeDatabaseConnections()
+      .then(() => console.log('Database connections closed'))
+      .catch(error => {
+        console.error('Failed to close database connections:', error);
+        process.exitCode = 1;
+      });
   });
 }
 
