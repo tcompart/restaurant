@@ -1,12 +1,17 @@
-import Table, {TableEntity} from "./table";
-import {TableSetupStatus} from "@prisma/client";
+import Table, {TableEntity, TableSetupStatus} from "./table";
 import * as crypto from "node:crypto";
 import {createPrismaClient} from "../prisma/client";
+import {
+    createTableSetupStatusChangedEvent,
+    createTableStatusInitializedEvent,
+    TableHistoryEvent
+} from "./history/event";
+import {TableHistoryReasonCode, TableSetupStatus as PrismaTableSetupStatus} from "@prisma/client";
 
 const ACTIVE_TABLE_STATUSES = new Set<TableSetupStatus>([
-    TableSetupStatus.SET_UP,
-    TableSetupStatus.STORED,
-    TableSetupStatus.UNKNOWN
+    PrismaTableSetupStatus.SET_UP,
+    PrismaTableSetupStatus.STORED,
+    PrismaTableSetupStatus.UNKNOWN
 ]);
 
 export interface TableRepository {
@@ -24,15 +29,29 @@ export interface TableRepository {
 }
 
 export class InMemoryTableRepository extends Array<TableEntity> implements TableRepository {
+
+    private readonly events: Map<string, Array<TableHistoryEvent>> = new Map();
+
     async createMany(tables: Table[]): Promise<void> {
         const entities = tables.map(table => new TableEntity(
             table.minCapacity, table.maxCapacity, table.name, table.isCommunityTable,
             table.shape, table.isActive, table.setupStatus
         ));
+        entities.forEach(entity => {
+            if (!entity.id) {
+                entity.id = crypto.randomUUID();
+            }
+            let events = this.events.get(entity.id) ||[];
+            if (events) {
+                events.push(createTableStatusInitializedEvent(entity.id, "system", new Date()));
+            }
+            this.events.set(entity.id, events);
+        })
         this.push(...entities);
     }
 
     upsert(table: Table & {id?: string}): Promise<TableEntity> {
+        const previousStatus = table.id ? this.find(t => t.id === table.id)?.setupStatus : undefined;
         const tableEntity = new TableEntity(
             table.minCapacity,
             table.maxCapacity,
@@ -45,12 +64,24 @@ export class InMemoryTableRepository extends Array<TableEntity> implements Table
         if (table.id) {
             tableEntity.id = table.id;
         }
+
+        if (previousStatus && previousStatus !== table.setupStatus) {
+            let events = this.events.get(tableEntity.id) || [];
+            events.push(createTableSetupStatusChangedEvent(
+                tableEntity.id,
+                "system",
+                new Date(),
+                {oldSetupStatus: previousStatus, newSetupStatus: table.setupStatus},
+                TableHistoryReasonCode.MANUAL_UPDATE
+            ));
+            this.events.set(tableEntity.id, events);
+        }
         this.push(tableEntity);
         return Promise.resolve(tableEntity);
     }
 
     getAll(): Promise<TableEntity[]> {
-        return Promise.resolve(this);
+        return Promise.resolve(Array.from(this));
     }
 
     getById(id: string): Promise<TableEntity | null> {
@@ -60,17 +91,18 @@ export class InMemoryTableRepository extends Array<TableEntity> implements Table
 
     deleteAll(): Promise<void> {
         this.length = 0;
+        this.events.clear();
         return Promise.resolve();
     }
 
     getActiveAndAvailableTables(): Promise<TableEntity[]> {
-        return Promise.resolve(this.filter(t => t.isActive && ACTIVE_TABLE_STATUSES.has(t.setupStatus)));
+        return Promise.resolve(Array.from(this).filter(t => t.isActive && ACTIVE_TABLE_STATUSES.has(t.setupStatus)));
     }
 }
 
 function isPrismaSetupStatus(value: unknown): value is TableSetupStatus {
     return typeof value === "string" &&
-        Object.values(TableSetupStatus).includes(value as TableSetupStatus);
+        Object.values(PrismaTableSetupStatus).includes(value as TableSetupStatus);
 }
 
 function tableData(table: Table) {

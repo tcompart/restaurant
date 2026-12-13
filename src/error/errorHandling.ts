@@ -55,7 +55,7 @@ export class TableNotAvailableError extends BaseError {
     name: string;
 }
 
-export class ReservationTaskBlockedError extends BaseError {
+export class ReservationTaskBlockedError extends Error {
     readonly blockedHints: CompletionBlocker[];
 
     constructor(blockedHints: CompletionBlocker[]) {
@@ -64,6 +64,7 @@ export class ReservationTaskBlockedError extends BaseError {
         this.blockedHints = blockedHints;
     }
 }
+
 
 export class ErrorHandling {
     private readonly _resp: Response;
@@ -86,4 +87,15 @@ export class ErrorHandling {
             this._resp.send('Internal server error.');
         }
     };
+}
+
+export class TableDeactivationBlockedError extends BaseError {
+    constructor(message: string) {
+        super(message);
+        this.message = message;
+        this.name = "TableDeactivationBlockedError";
+    }
+
+    message: string;
+    name: string;
 }

@@ -1,8 +1,15 @@
 import {TableRepository} from "./table.repository";
 import Table from "./table";
-import {TableSetupStatus} from "@prisma/client";
+import {TableHistoryReasonCode, TableSetupStatus} from "@prisma/client";
 import {Configuration} from "../configuration/configuration";
+import {
+    createTableActivatedEvent,
+    createTableDeactivatedEvent,
+    createTableSetupStatusChangedEvent
+} from "./history/event";
+import {WriteEventStore} from "./history/event.repository";
 import {ReservationRepository} from "../reservation/reservation.repository";
+import {TableDeactivationBlockedError} from "../error/errorHandling";
 
 export type DeactivationPreviewItem = {
     reservationId?: string;
@@ -24,15 +31,18 @@ export default class TableService {
     private readonly tableRepository: TableRepository;
     private readonly configuration: Configuration;
     private readonly reservationRepository?: ReservationRepository;
+    private readonly writeEventStore?: WriteEventStore;
 
     constructor(
         tableRepository: TableRepository,
         configuration: Configuration,
-        reservationRepository: ReservationRepository | undefined
+        reservationRepository: ReservationRepository | undefined,
+        eventStore?: WriteEventStore | undefined
     ) {
         this.tableRepository = tableRepository;
         this.configuration = configuration;
         this.reservationRepository = reservationRepository;
+        this.writeEventStore = eventStore;
     }
 
     async saveTable(table: Table): Promise<Table> {
@@ -86,19 +96,101 @@ export default class TableService {
         return table;
     }
 
-    async updateTable(tableId: string, requestBody: { name: string; isActive: boolean; setupStatus?: string; reason: string }) {
+    async updateTable(tableId: string, requestBody: {
+        name: string;
+        isActive: boolean;
+        setupStatus?: string;
+        reason: string
+    }) {
         const table = await this.getTableById(tableId);
         if (!requestBody.reason || requestBody.reason.trim() === "") {
             throw new Error("Reason is required");
         }
         table.name = requestBody.name;
-        table.isActive = requestBody.isActive;
-        if (requestBody.setupStatus !== undefined) {
+        const isActiveChanged = table.isActive !== requestBody.isActive;
+        const setupStatusChanged = requestBody.setupStatus !== undefined && table.setupStatus !== requestBody.setupStatus;
+        if (isActiveChanged) {
+            await this.writeTableChangedEvent(tableId, requestBody);
+            table.isActive = requestBody.isActive;
+        }
+        if (setupStatusChanged) {
             if (!isTableSetupStatus(requestBody.setupStatus)) {
                 throw new Error(`Unsupported table setup status: ${requestBody.setupStatus}`);
             }
+            const oldSetupStatus = table.setupStatus;
             table.setupStatus = requestBody.setupStatus;
+            await this.writeTableSetupChangedEvent(tableId, oldSetupStatus, requestBody);
         }
         await this.tableRepository.upsert(table);
+    }
+
+    private async writeTableSetupChangedEvent(tableId: string, oldSetupStatus: TableSetupStatus, requestBody: {
+        name: string;
+        isActive: boolean;
+        setupStatus?: string;
+        reason: string
+    }) {
+        if (this.writeEventStore && isTableSetupStatus(requestBody.setupStatus)) {
+            await this.writeEventStore.appendEvent(
+                createTableSetupStatusChangedEvent(
+                    tableId,
+                    "system",
+                    new Date(),
+                    {oldSetupStatus, newSetupStatus: requestBody.setupStatus},
+                    this.mapToTableHistoryReasonCode(requestBody.reason)
+                )
+            );
+        }
+    }
+
+    private async writeTableChangedEvent(tableId: string, requestBody: {
+        name: string;
+        isActive: boolean;
+        setupStatus?: string;
+        reason: string
+    }) {
+        if (!requestBody.isActive) {
+            const deactivationPreview = await this.prepareDeactivation(tableId);
+            if (deactivationPreview.affectedReservations.length > 0) {
+                throw new TableDeactivationBlockedError(
+                    `Cannot deactivate table ${tableId} because it has ${deactivationPreview.affectedReservations.length} affected reservations`
+                );
+
+            }
+            if (this.writeEventStore) {
+                await this.writeEventStore.appendEvent(
+                    createTableDeactivatedEvent(
+                        tableId,
+                        "system",
+                        new Date(),
+                        this.mapToTableHistoryReasonCode(requestBody.reason)
+                    )
+                );
+            }
+        } else if (this.writeEventStore) {
+            await this.writeEventStore.appendEvent(
+                createTableActivatedEvent(
+                    tableId,
+                    "system",
+                    new Date(),
+                    TableHistoryReasonCode.MANUAL_UPDATE
+                )
+            );
+        }
+    }
+
+    private mapToTableHistoryReasonCode(reason: string): TableHistoryReasonCode {
+        switch (reason) {
+            case "missing":
+                return TableHistoryReasonCode.MISSING;
+            case "storage":
+                return TableHistoryReasonCode.SEASONAL_STORAGE
+            case "restored":
+                return TableHistoryReasonCode.RESTORED
+            case "renovation":
+                return TableHistoryReasonCode.RENOVATION;
+            default:
+                return TableHistoryReasonCode.MANUAL_UPDATE;
+        }
     }
 }

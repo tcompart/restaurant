@@ -34,7 +34,6 @@ export default class ReservationService {
     async getReservations(from: Date, to: Date) {
         return await this._repository.read(from, to);
     }
-
     async isAvailable(at: Date, quantity: number): Promise<boolean> {
         const reservations = await this._repository.read(at);
         return (await this.getMaitreDeSalle()).isAvailable(at, reservations, quantity);
@@ -48,7 +47,6 @@ export default class ReservationService {
         );
         return (await this.getMaitreDeSalle()).getAvailableDates(fromDate, toDate, reservations, quantity);
     }
-
     async applyReservation(reservation: ReservationImpl): Promise<Identifiable> {
         const maitreDeSalle = await this.getMaitreDeSalle();
         const reservations = await this._repository.read(reservation.at);
@@ -69,11 +67,30 @@ export default class ReservationService {
         await this.createSystemTasksForReservation(reservation, availableTables);
         return reservation;
     }
+    async reserve(remainingTables: Table[] & {id: string}[], seating: Seating, at: Date): Promise<void> {
+        const maitreDeSalle = await this.getMaitreDeSalle();
+        const tableIds = (remainingTables).map(table => ({tableId: table.id}));
+        const decidingFunction = (existing: Reservation[]) => {
+            const availableTables = maitreDeSalle.findAvailableTables(at, seating.quantity, existing, remainingTables);
+            if (availableTables.length === 0) {
+                return null;
+            }
+            const reservation = seating.reservation;
+            return {
+                id: reservation.id, // keep the same id to ensure atomicity
+                at: at.toISOString(),
+                email: reservation.email,
+                name: reservation.name,
+                quantity: reservation.quantity,
+                tables: tableIds
+            };
+        };
+        const ok = await this._repository.reserveAtomically(tableIds, at, decidingFunction);
 
-    private async createSystemTasksForReservation(
-        reservation: ReservationImpl,
-        tables: (Table & {id: string})[]
-    ): Promise<void> {
+        if (!ok) throw new TableNotAvailableError(`Unable to find table(s) for ${seating.quantity} people at ${at.toISOString()}`);
+    }
+
+    private async createSystemTasksForReservation(reservation: ReservationImpl, tables: (Table & {id: string})[]): Promise<void> {
         const tasks: {taskType: ReservationTaskType; reason: string; tableIds: string[]}[] = [];
 
         const storedTableIds = tables
@@ -115,30 +132,6 @@ export default class ReservationService {
             createdBy: "system"
         })));
     }
-
-    async reserve(remainingTables: Table[] & {id: string}[], seating: Seating, at: Date): Promise<void> {
-        const maitreDeSalle = await this.getMaitreDeSalle();
-        const tableIds = (remainingTables).map(table => ({tableId: table.id}));
-        const decidingFunction = (existing: Reservation[]) => {
-            const availableTables = maitreDeSalle.findAvailableTables(at, seating.quantity, existing, remainingTables);
-            if (availableTables.length === 0) {
-                return null;
-            }
-            const reservation = seating.reservation;
-            return {
-                id: reservation.id, // keep the same id to ensure atomicity
-                at: at.toISOString(),
-                email: reservation.email,
-                name: reservation.name,
-                quantity: reservation.quantity,
-                tables: tableIds
-            };
-        };
-        const ok = await this._repository.reserveAtomically(tableIds, at, decidingFunction);
-
-        if (!ok) throw new TableNotAvailableError(`Unable to find table(s) for ${seating.quantity} people at ${at.toISOString()}`);
-    }
-
     private async getMaitreDeSalle(): Promise<MaitreDeSalle> {
         const tables = await this._tableRepository.getActiveAndAvailableTables();
         return new MaitreDeSalle(
@@ -148,7 +141,6 @@ export default class ReservationService {
             tables,
         );
     }
-
     private getSeatingDuration() {
         return this._configuration.seatingDuration;
     }

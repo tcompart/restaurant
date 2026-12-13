@@ -34,8 +34,11 @@ const createStoredTable = async (
     ...overrides
 }));
 
-const createReservationForTable = (reservationRepository: InMemoryReservationRepository, tableId: string) =>
-    reservationRepository.create(new ReservationDTO(new Date().toISOString(), "me@myself.com", "Me Myself", 2, [{tableId}]));
+const createReservationForTable = (
+    reservationRepository: InMemoryReservationRepository,
+    tableId: string,
+    at: Date = new Date()
+) => reservationRepository.create(new ReservationDTO(at.toISOString(), "me@myself.com", "Me Myself", 2, [{tableId}]));
 
 describe("TableController", () => {
     describe("initialization", () => {
@@ -115,17 +118,38 @@ describe("TableController", () => {
             expect(updatedReservation?.tables?.[0].tableId).toBe(stored.id);
         });
 
-        test.each([
-            ["deactivating table keeps existing reservation link", true, false],
-            ["reactivating table keeps existing reservation link", false, true],
-        ])("%s", async (_label, initialIsActive: boolean, newIsActive: boolean) => {
+        test("deactivating table with affected reservations is blocked", async () => {
             const {repository, reservationRepository, controller} = createFixture();
-            const stored = await createStoredTable(repository, {isActive: initialIsActive});
+            const stored = await createStoredTable(repository, {isActive: true});
+            const reservation = await createReservationForTable(
+                reservationRepository,
+                stored.id,
+                new Date(Date.now() + 60_000)
+            );
+
+            await expect(controller.changeTableStatus({
+                tableId: stored.id,
+                name: "Fenster",
+                isActive: false,
+                reason: "test"
+            })).rejects.toThrow("because it has 1 affected reservations");
+
+            const currentTable = await repository.getById(stored.id);
+            expect(currentTable?.isActive).toBe(true);
+            const updatedReservation = reservationRepository.getById(reservation.id);
+            expect(updatedReservation).toBeDefined();
+            expect(updatedReservation?.id).toBe(reservation.id);
+            expect(updatedReservation?.tables?.[0].tableId).toBe(stored.id);
+        });
+
+        test("reactivating table keeps existing reservation link", async () => {
+            const {repository, reservationRepository, controller} = createFixture();
+            const stored = await createStoredTable(repository, {isActive: false});
             const reservation = await createReservationForTable(reservationRepository, stored.id);
 
-            const result = await controller.changeTableStatus({tableId: stored.id, name: "Fenster", isActive: newIsActive, reason: "test"});
+            const result = await controller.changeTableStatus({tableId: stored.id, name: "Fenster", isActive: true, reason: "test"});
 
-            expect(result.isActive).toBe(newIsActive);
+            expect(result.isActive).toBe(true);
             const updatedReservation = reservationRepository.getById(reservation.id);
             expect(updatedReservation).toBeDefined();
             expect(updatedReservation?.id).toBe(reservation.id);
