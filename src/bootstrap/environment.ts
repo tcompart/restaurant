@@ -10,7 +10,7 @@ export function isProduction(env: NodeJS.ProcessEnv = process.env): boolean {
 
 export function getPort(env: NodeJS.ProcessEnv = process.env): string {
     const port = env.PORT?.trim();
-    return port ? port : DEFAULT_PORT;
+    return port || DEFAULT_PORT;
 }
 
 /**
