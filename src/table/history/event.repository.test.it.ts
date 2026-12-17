@@ -1,16 +1,20 @@
 import {createPrismaClient} from "../../prisma/client";
 import {
-    createTableActivatedEvent,
+    createTableActivatedEvent, createTableCreatedEvent,
     createTableSetupStatusChangedEvent
 } from "./event";
 import {DatabaseEventRepository} from "./event.repository";
+import {randomUUID} from "node:crypto";
 
 const prisma = createPrismaClient();
 const repository = new DatabaseEventRepository(prisma);
 
 async function createTableForHistory(nameSuffix: string): Promise<string> {
-    const table = await prisma.table.create({
-        data: {
+    const event = await repository.appendEvent(createTableCreatedEvent(
+        `table-${nameSuffix}-${randomUUID()}`,
+         "system",
+         new Date(),
+         {
             name: `History ${nameSuffix}`,
             shape: "square",
             minCapacity: 2,
@@ -18,9 +22,9 @@ async function createTableForHistory(nameSuffix: string): Promise<string> {
             communityTable: false,
             isActive: true,
             setupStatus: "UNKNOWN"
-        }
-    });
-    return table.id;
+        }, nameSuffix)
+    );
+    return event.tableId;
 }
 
 describe("DatabaseEventRepository", () => {
@@ -64,22 +68,36 @@ describe("DatabaseEventRepository", () => {
             )
         );
 
-        expect(first.version).toBe(1);
-        expect(second.version).toBe(2);
+        expect(first.version).toBe(2);
+        expect(second.version).toBe(3);
 
-        const events = await repository.getEvents(tableId);
+        const events = await repository.getEventsById(tableId);
 
-        expect(events).toHaveLength(2);
+        expect(events).toHaveLength(3);
         expect(events[0]).toMatchObject({
-            eventType: "TABLE_ACTIVATED",
-            tableId,
-            version: 1,
-            payload: {isActive: true}
+           eventType: "TABLE_CREATED",
+           tableId,
+           version: 1,
+           payload: expect.objectContaining({
+               name: expect.stringContaining("ordered"),
+               shape: "square",
+               minCapacity: 2,
+               maxCapacity: 4,
+               communityTable: false,
+               isActive: true,
+               setupStatus: "UNKNOWN"
+           })
         });
         expect(events[1]).toMatchObject({
-            eventType: "TABLE_SETUP_STATUS_CHANGED",
+            eventType: "TABLE_ACTIVATED",
             tableId,
             version: 2,
+            payload: {isActive: true}
+        });
+        expect(events[2]).toMatchObject({
+            eventType: "TABLE_SETUP_STATUS_CHANGED",
+            tableId,
+            version: 3,
             payload: {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"}
         });
     });
@@ -115,7 +133,7 @@ describe("DatabaseEventRepository", () => {
             )
         );
 
-        const filtered = await repository.getEvents(tableId, at2, at3);
+        const filtered = await repository.getEventsById(tableId, at2, at3);
 
         expect(filtered).toHaveLength(2);
         expect(filtered.map(event => event.version)).toEqual([8, 9]);

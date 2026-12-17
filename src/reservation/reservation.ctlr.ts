@@ -1,7 +1,7 @@
 import dayjs from "dayjs";
 import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
 import {isValidDate} from "../validation/validator.date";
-import {TableRepository} from "../table/table.repository";
+import {TableView} from "../table/history/table.view.service";
 import ReservationService from "./reservation.service";
 import {
   InMemoryReservationTaskRepository,
@@ -19,11 +19,11 @@ export class ReservationController {
 
   constructor(
       db: ReservationRepository,
-      tableRepository: TableRepository,
+      tableView: TableView,
       configuration: Configuration = new Default(),
       taskRepository: ReservationTaskRepository = new InMemoryReservationTaskRepository()
   ) {
-    this._service = new ReservationService(db, tableRepository, configuration, taskRepository);
+    this._service = new ReservationService(db, tableView, configuration, taskRepository);
   }
 
   async post(reservationDTO: ReservationDTO): Promise<Identifiable> {

@@ -1,15 +1,18 @@
-import {TableRepository} from "./table.repository";
-import Table from "./table";
-import {TableHistoryReasonCode, TableSetupStatus} from "@prisma/client";
-import {Configuration} from "../configuration/configuration";
+import Table, {isTableSetupStatus, TableDto} from "./table";
 import {
     createTableActivatedEvent,
+    createTableCreatedEventFrom,
     createTableDeactivatedEvent,
-    createTableSetupStatusChangedEvent
+    createTableNameChangedEvent,
+    createTableSetupStatusChangedEvent,
+    createTableStateChangedEvent,
+    TableHistoryEvent,
+    toTableState
 } from "./history/event";
-import {WriteEventStore} from "./history/event.repository";
+import {EventStore} from "./history/event.repository";
 import {ReservationRepository} from "../reservation/reservation.repository";
 import {TableDeactivationBlockedError} from "../error/errorHandling";
+import {TableView} from "./history/table.view.service";
 
 export type DeactivationPreviewItem = {
     reservationId?: string;
@@ -23,50 +26,118 @@ export type DeactivationPreview = {
     affectedReservations: DeactivationPreviewItem[];
 };
 
-function isTableSetupStatus(value: unknown): value is TableSetupStatus {
-    return typeof value === "string" && Object.values(TableSetupStatus).includes(value as TableSetupStatus);
+export type TableUpdateCommand = {
+    name: string;
+    isActive: boolean;
+    setupStatus?: string;
+    communityTable?: boolean;
+    reason: string;
+};
+
+type EventDecision = (table: Table, command: TableUpdateCommand, now: Date) => TableHistoryEvent | undefined;
+const MAX_TEXT_LENGTH = 255;
+
+const SYSTEM = "system";
+
+const decideNameChange: EventDecision = (table, {name, reason}, now) =>
+    table.name === name
+        ? undefined
+        : createTableNameChangedEvent(table.id, SYSTEM, now, {oldName: table.name, newName: name}, reason);
+
+const decideStateChange: EventDecision = (table, {communityTable, reason}, now) =>
+    communityTable === undefined || table.isCommunityTable === communityTable
+        ? undefined
+        : createTableStateChangedEvent(table.id, SYSTEM, now, {
+            oldState: toTableState(table.isCommunityTable),
+            newState: toTableState(communityTable)
+        }, reason);
+
+const decideActivityChange: EventDecision = (table, {isActive, reason}, now) => {
+    if (table.isActive === isActive) {
+        return undefined;
+    }
+    return isActive
+        ? createTableActivatedEvent(table.id, SYSTEM, now, reason)
+        : createTableDeactivatedEvent(table.id, SYSTEM, now, reason);
+};
+
+const decideSetupStatusChange: EventDecision = (table, {setupStatus, reason}, now) =>
+    !isTableSetupStatus(setupStatus) || table.setupStatus === setupStatus
+        ? undefined
+        : createTableSetupStatusChangedEvent(table.id, SYSTEM, now, {
+            oldSetupStatus: table.setupStatus,
+            newSetupStatus: setupStatus
+        }, reason);
+
+const EVENT_DECISIONS: ReadonlyArray<EventDecision> = [
+    decideNameChange,
+    decideStateChange,
+    decideActivityChange,
+    decideSetupStatusChange
+];
+
+function validateName(name: string | undefined): void {
+    if (!name || name.trim() === "") {
+        throw new Error("Table name is required");
+    }
+    if (name.length > MAX_TEXT_LENGTH) {
+        throw new Error(`Table name must not exceed ${MAX_TEXT_LENGTH} characters`);
+    }
+}
+
+function validateNewTable(table: Table): void {
+    validateName(table.name);
+    if (!table.shape || table.shape.trim() === "" || table.shape.length > MAX_TEXT_LENGTH) {
+        throw new Error("Table shape is required");
+    }
+    if (table.minCapacity < 1) {
+        throw new Error("Table must have at least one seat");
+    }
+    if (table.maxCapacity < table.minCapacity) {
+        throw new Error("Table max capacity cannot be less than min capacity");
+    }
+    if (!isTableSetupStatus(table.setupStatus)) {
+        throw new Error(`Unsupported table setup status: ${table.setupStatus}`);
+    }
 }
 
 export default class TableService {
-    private readonly tableRepository: TableRepository;
-    private readonly configuration: Configuration;
-    private readonly reservationRepository?: ReservationRepository;
-    private readonly writeEventStore?: WriteEventStore;
-
     constructor(
-        tableRepository: TableRepository,
-        configuration: Configuration,
-        reservationRepository: ReservationRepository | undefined,
-        eventStore?: WriteEventStore | undefined
-    ) {
-        this.tableRepository = tableRepository;
-        this.configuration = configuration;
-        this.reservationRepository = reservationRepository;
-        this.writeEventStore = eventStore;
+        private readonly eventStore: EventStore,
+        private readonly tableView: TableView,
+        private readonly reservationRepository?: ReservationRepository
+    ) {}
+
+    async createTable(table: Table, createdBy = SYSTEM): Promise<Table> {
+        const [created] = await this.createTables([table], createdBy);
+        return created;
     }
 
-    async saveTable(table: Table): Promise<Table> {
-        if (!table.name || table.name.trim() === "") {
-            throw new Error("Table name is required");
-        }
-        if (table.minCapacity < 1) {
-            throw new Error("Table must have at least one seat");
-        }
-        if (table.maxCapacity < table.minCapacity) {
-            throw new Error("Table max capacity cannot be less than min capacity");
-        }
-        return this.tableRepository.upsert(table);
+    async createTables(tables: Table[], createdBy = SYSTEM): Promise<Table[]> {
+        tables.forEach(validateNewTable);
+        await this.eventStore.append(tables.map(table => createTableCreatedEventFrom(table, createdBy)));
+        return tables.map(table => new TableDto({
+            id: table.id,
+            name: table.name,
+            shape: table.shape,
+            minCapacity: table.minCapacity,
+            maxCapacity: table.maxCapacity,
+            communityTable: table.isCommunityTable,
+            isActive: table.isActive,
+            setupStatus: table.setupStatus
+        }));
     }
 
     async getAllTables(): Promise<Table[]> {
-        return this.tableRepository.getAll();
+        return this.tableView.getAllTables();
+    }
+
+    async getTableById(tableId: string): Promise<Table> {
+        return this.tableView.getTableById(tableId);
     }
 
     async prepareDeactivation(tableId: string, from: Date = new Date()): Promise<DeactivationPreview> {
-        const table = await this.tableRepository.getById(tableId);
-        if (!table) {
-            throw new Error(`Table ${tableId} not found`);
-        }
+        await this.tableView.getTableById(tableId);
 
         if (!this.reservationRepository) {
             return {tableId, affectedReservations: []};
@@ -88,109 +159,36 @@ export default class TableService {
         return {tableId, affectedReservations};
     }
 
-    async getTableById(tableId: string) {
-        const table = await this.tableRepository.getById(tableId);
-        if (!table) {
-            throw new Error(`Table ${tableId} not found`);
-        }
-        return table;
-    }
-
-    async updateTable(tableId: string, requestBody: {
-        name: string;
-        isActive: boolean;
-        setupStatus?: string;
-        reason: string
-    }) {
-        const table = await this.getTableById(tableId);
-        if (!requestBody.reason || requestBody.reason.trim() === "") {
+    async updateTable(tableId: string, command: TableUpdateCommand): Promise<TableHistoryEvent[]> {
+        const table = await this.tableView.getTableById(tableId);
+        if (!command.reason || command.reason.trim() === "") {
             throw new Error("Reason is required");
         }
-        table.name = requestBody.name;
-        const isActiveChanged = table.isActive !== requestBody.isActive;
-        const setupStatusChanged = requestBody.setupStatus !== undefined && table.setupStatus !== requestBody.setupStatus;
-        if (isActiveChanged) {
-            await this.writeTableChangedEvent(tableId, requestBody);
-            table.isActive = requestBody.isActive;
+        validateName(command.name);
+        if (command.setupStatus !== undefined && !isTableSetupStatus(command.setupStatus)) {
+            throw new Error(`Unsupported table setup status: ${command.setupStatus}`);
         }
-        if (setupStatusChanged) {
-            if (!isTableSetupStatus(requestBody.setupStatus)) {
-                throw new Error(`Unsupported table setup status: ${requestBody.setupStatus}`);
-            }
-            const oldSetupStatus = table.setupStatus;
-            table.setupStatus = requestBody.setupStatus;
-            await this.writeTableSetupChangedEvent(tableId, oldSetupStatus, requestBody);
+
+        const events = this.decideEvents(table, command);
+        if (events.some(event => event.eventType === "TABLE_DEACTIVATED")) {
+            await this.assertDeactivationAllowed(tableId);
         }
-        await this.tableRepository.upsert(table);
+        return this.eventStore.append(events);
     }
 
-    private async writeTableSetupChangedEvent(tableId: string, oldSetupStatus: TableSetupStatus, requestBody: {
-        name: string;
-        isActive: boolean;
-        setupStatus?: string;
-        reason: string
-    }) {
-        if (this.writeEventStore && isTableSetupStatus(requestBody.setupStatus)) {
-            await this.writeEventStore.appendEvent(
-                createTableSetupStatusChangedEvent(
-                    tableId,
-                    "system",
-                    new Date(),
-                    {oldSetupStatus, newSetupStatus: requestBody.setupStatus},
-                    this.mapToTableHistoryReasonCode(requestBody.reason)
-                )
+    private decideEvents(table: Table, command: TableUpdateCommand): TableHistoryEvent[] {
+        const now = new Date();
+        return EVENT_DECISIONS
+            .map(decide => decide(table, command, now))
+            .filter((event): event is TableHistoryEvent => event !== undefined);
+    }
+
+    private async assertDeactivationAllowed(tableId: string): Promise<void> {
+        const {affectedReservations} = await this.prepareDeactivation(tableId);
+        if (affectedReservations.length > 0) {
+            throw new TableDeactivationBlockedError(
+                `Cannot deactivate table ${tableId} because it has ${affectedReservations.length} affected reservations`
             );
-        }
-    }
-
-    private async writeTableChangedEvent(tableId: string, requestBody: {
-        name: string;
-        isActive: boolean;
-        setupStatus?: string;
-        reason: string
-    }) {
-        if (!requestBody.isActive) {
-            const deactivationPreview = await this.prepareDeactivation(tableId);
-            if (deactivationPreview.affectedReservations.length > 0) {
-                throw new TableDeactivationBlockedError(
-                    `Cannot deactivate table ${tableId} because it has ${deactivationPreview.affectedReservations.length} affected reservations`
-                );
-
-            }
-            if (this.writeEventStore) {
-                await this.writeEventStore.appendEvent(
-                    createTableDeactivatedEvent(
-                        tableId,
-                        "system",
-                        new Date(),
-                        this.mapToTableHistoryReasonCode(requestBody.reason)
-                    )
-                );
-            }
-        } else if (this.writeEventStore) {
-            await this.writeEventStore.appendEvent(
-                createTableActivatedEvent(
-                    tableId,
-                    "system",
-                    new Date(),
-                    TableHistoryReasonCode.MANUAL_UPDATE
-                )
-            );
-        }
-    }
-
-    private mapToTableHistoryReasonCode(reason: string): TableHistoryReasonCode {
-        switch (reason) {
-            case "missing":
-                return TableHistoryReasonCode.MISSING;
-            case "storage":
-                return TableHistoryReasonCode.SEASONAL_STORAGE
-            case "restored":
-                return TableHistoryReasonCode.RESTORED
-            case "renovation":
-                return TableHistoryReasonCode.RENOVATION;
-            default:
-                return TableHistoryReasonCode.MANUAL_UPDATE;
         }
     }
 }

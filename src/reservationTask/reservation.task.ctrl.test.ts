@@ -1,19 +1,21 @@
 import {ReservationTaskController} from "./reservation.task.ctrl";
 import ReservationTaskService from "./reservation.task.service";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
-import {InMemoryTableRepository} from "../table/table.repository";
-import {TableDto, TableSetupStatus} from "../table/table";
+import {TableSetupStatus} from "../table/table";
+import {InMemoryEventStore} from "../table/history/event.repository";
+import {TableViewService} from "../table/history/table.view.service";
+import {changeSetupStatus, storeTable} from "../table/table.test.fixture";
 import {ReservationTaskBlockedError} from "../error/errorHandling";
 
 const createFixture = () => {
     const taskRepository = new InMemoryReservationTaskRepository();
-    const tableRepository = new InMemoryTableRepository();
-    const controller = new ReservationTaskController(new ReservationTaskService(taskRepository, tableRepository));
-    return {taskRepository, tableRepository, controller};
+    const eventStore = new InMemoryEventStore();
+    const controller = new ReservationTaskController(new ReservationTaskService(taskRepository, new TableViewService(eventStore)));
+    return {taskRepository, eventStore, controller};
 };
 
-const createStoredTable = async (
-    repository: InMemoryTableRepository,
+const createStoredTable = (
+    eventStore: InMemoryEventStore,
     overrides: Partial<{
         minCapacity: number;
         maxCapacity: number;
@@ -21,13 +23,7 @@ const createStoredTable = async (
         isActive: boolean;
         setupStatus: TableSetupStatus;
     }> = {}
-) => repository.upsert(new TableDto({
-    minCapacity: 1,
-    maxCapacity: 4,
-    name: "Fenster",
-    isActive: true,
-    ...overrides
-}));
+) => storeTable(eventStore, overrides);
 
 describe("ReservationTaskController", () => {
     const expectBlockedHints = async (
@@ -41,8 +37,8 @@ describe("ReservationTaskController", () => {
     };
 
     test("lists only open tasks when requested", async () => {
-        const {tableRepository, controller, taskRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
+        const {eventStore, controller, taskRepository} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "SET_UP"});
         const task = await taskRepository.create({
             reservationId: "reservation-4",
             tableIds: [table.id],
@@ -58,8 +54,8 @@ describe("ReservationTaskController", () => {
     });
 
     test("completes task with optimistic locking and increments version", async () => {
-        const {tableRepository, controller, taskRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
+        const {eventStore, controller, taskRepository} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "SET_UP"});
         const task = await taskRepository.create({
             reservationId: "reservation-5",
             tableIds: [table.id],
@@ -76,8 +72,8 @@ describe("ReservationTaskController", () => {
     });
 
     test("rejects completion when task is already done", async () => {
-        const {tableRepository, controller, taskRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
+        const {eventStore, controller, taskRepository} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "SET_UP"});
         const task = await taskRepository.create({
             reservationId: "reservation-6",
             tableIds: [table.id],
@@ -93,8 +89,8 @@ describe("ReservationTaskController", () => {
     });
 
     test("lists tasks in a dueAt date range", async () => {
-        const {tableRepository, controller, taskRepository} = createFixture();
-        const table = await createStoredTable(tableRepository);
+        const {eventStore, controller, taskRepository} = createFixture();
+        const table = await createStoredTable(eventStore);
 
         await taskRepository.create({
             reservationId: "reservation-7",
@@ -123,8 +119,8 @@ describe("ReservationTaskController", () => {
     });
 
     test("blocks clarification task completion while table is UNKNOWN", async () => {
-        const {tableRepository, controller, taskRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch 11"});
+        const {eventStore, controller, taskRepository} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "UNKNOWN", name: "Tisch 11"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-9",
@@ -140,20 +136,15 @@ describe("ReservationTaskController", () => {
             tableIds: [table.id]
         }]);
 
-        const updatedTable = await tableRepository.getById(table.id);
-        if (!updatedTable) {
-            throw new Error("Table not found");
-        }
-        updatedTable.setupStatus = "SET_UP";
-        await tableRepository.upsert(updatedTable);
+        await changeSetupStatus(eventStore, table, "SET_UP");
 
         const completed = await controller.completeTask(task.id);
         expect(completed.status).toBe("DONE");
     });
 
     test("blocks preparation task completion while table is not SET_UP", async () => {
-        const {tableRepository, controller, taskRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch 12"});
+        const {eventStore, controller, taskRepository} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "STORED", name: "Tisch 12"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-10",
@@ -169,12 +160,7 @@ describe("ReservationTaskController", () => {
             tableIds: [table.id]
         }]);
 
-        const updatedTable = await tableRepository.getById(table.id);
-        if (!updatedTable) {
-            throw new Error("Table not found");
-        }
-        updatedTable.setupStatus = "SET_UP";
-        await tableRepository.upsert(updatedTable);
+        await changeSetupStatus(eventStore, table, "SET_UP");
 
         const completed = await controller.completeTask(task.id);
         expect(completed.status).toBe("DONE");

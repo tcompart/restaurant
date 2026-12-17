@@ -1,46 +1,28 @@
-import dayjs from "dayjs";
-import duration from "dayjs/plugin/duration";
-import {TableDto, TableEntity} from "./table";
-import {TableRepository} from "./table.repository";
+import {TableDto} from "./table";
 import TableService from "./table.service";
 import {ReservationRepository} from "../reservation/reservation.repository";
-import {Configuration} from "../configuration/configuration";
-import {TimeOfDay} from "../time/timeOfDay";
-
-dayjs.extend(duration);
+import {InMemoryEventStore} from "./history/event.repository";
+import {TableViewService} from "./history/table.view.service";
+import {storeTable} from "./table.test.fixture";
 
 describe("TableService", () => {
-    let repository: jest.Mocked<TableRepository>;
+    let eventStore: InMemoryEventStore;
     let reservations: jest.Mocked<ReservationRepository>;
     let service: TableService;
 
     beforeEach(() => {
-        repository = {
-            upsert: jest.fn(),
-            getAll: jest.fn(),
-            getById: jest.fn(),
-            deleteAll: jest.fn(),
-            createMany: jest.fn(),
-            getActiveAndAvailableTables: jest.fn()
-        };
+        eventStore = new InMemoryEventStore();
         reservations = {
             create: jest.fn(),
             reserveAtomically: jest.fn(),
-            read: jest.fn(),
+            read: jest.fn().mockResolvedValue([]),
             delete: jest.fn()
         };
-        const configuration: Configuration = {
-            tables: [],
-            opens: new TimeOfDay(8),
-            lastSeating: new TimeOfDay(20, 30),
-            seatingDuration: dayjs.duration({minutes: 100})
-        };
-        service = new TableService(repository, configuration, reservations);
+        service = new TableService(eventStore, new TableViewService(eventStore), reservations);
     });
 
-
-    describe("saveTable", () => {
-        test("saves a valid table and returns the repository result", async () => {
+    describe("createTable", () => {
+        test("records TABLE_CREATED with the complete initial state", async () => {
             const input = new TableDto({
                 minCapacity: 2,
                 maxCapacity: 4,
@@ -50,128 +32,151 @@ describe("TableService", () => {
                 isActive: true,
                 setupStatus: "UNKNOWN"
             });
-            const saved = new TableEntity(2, 4, "Fenster", false, "square", true, "UNKNOWN");
-            repository.upsert.mockResolvedValue(saved);
 
-            await expect(service.saveTable(input)).resolves.toBe(saved);
-            expect(repository.upsert).toHaveBeenCalledTimes(1);
-            expect(repository.upsert).toHaveBeenCalledWith(input);
+            const created = await service.createTable(input);
+
+            expect(created).toMatchObject({id: input.id, name: "Fenster", minCapacity: 2, maxCapacity: 4});
+            expect(await eventStore.getEventsById(input.id)).toEqual([expect.objectContaining({
+                eventType: "TABLE_CREATED",
+                tableId: input.id,
+                version: 1,
+                payload: {
+                    name: "Fenster",
+                    shape: "square",
+                    minCapacity: 2,
+                    maxCapacity: 4,
+                    communityTable: false,
+                    isActive: true,
+                    setupStatus: "UNKNOWN"
+                }
+            })]);
+            await expect(service.getAllTables()).resolves.toEqual([created]);
         });
 
         test.each([
             ["empty name", new TableDto({minCapacity: 1, maxCapacity: 4, name: ""}), "Table name is required"],
             ["whitespace name", new TableDto({minCapacity: 1, maxCapacity: 4, name: "   "}), "Table name is required"],
-            ["zero minimum", new TableDto({
-                minCapacity: 0,
-                maxCapacity: 4,
-                name: "Tisch"
-            }), "Table must have at least one seat"],
-            ["negative minimum", new TableDto({
-                minCapacity: -1,
-                maxCapacity: 4,
-                name: "Tisch"
-            }), "Table must have at least one seat"],
-            ["maximum below minimum", new TableDto({
-                minCapacity: 4,
-                maxCapacity: 2,
-                name: "Tisch"
-            }), "Table max capacity cannot be less than min capacity"]
+            ["too long name", new TableDto({minCapacity: 1, maxCapacity: 4, name: "x".repeat(256)}), "must not exceed 255 characters"],
+            ["empty shape", new TableDto({minCapacity: 1, maxCapacity: 4, name: "Tisch", shape: " "}), "Table shape is required"],
+            ["zero minimum", new TableDto({minCapacity: 0, maxCapacity: 4, name: "Tisch"}), "Table must have at least one seat"],
+            ["negative minimum", new TableDto({minCapacity: -1, maxCapacity: 4, name: "Tisch"}), "Table must have at least one seat"],
+            ["maximum below minimum", new TableDto({minCapacity: 4, maxCapacity: 2, name: "Tisch"}), "Table max capacity cannot be less than min capacity"]
         ])("rejects %s without writing", async (_description, table, message) => {
-            await expect(service.saveTable(table)).rejects.toThrow(message);
-            expect(repository.upsert).not.toHaveBeenCalled();
+            await expect(service.createTable(table)).rejects.toThrow(message);
+            await expect(eventStore.getEvents()).resolves.toEqual([]);
         });
 
-        test("returns the tables supplied by the repository", async () => {
-            const tables = [new TableEntity(1, 2, "Tisch", false, "round", true, "SET_UP")];
-            repository.getAll.mockResolvedValue(tables);
+        test("creates several tables atomically", async () => {
+            await expect(service.createTables([
+                new TableDto({minCapacity: 1, maxCapacity: 2, name: "Gültig"}),
+                new TableDto({minCapacity: 1, maxCapacity: 2, name: ""})
+            ])).rejects.toThrow("Table name is required");
 
-            await expect(service.getAllTables()).resolves.toBe(tables);
-            expect(repository.getAll).toHaveBeenCalledTimes(1);
+            await expect(service.getAllTables()).resolves.toEqual([]);
         });
 
-        test("propagates errors when saving", async () => {
+        test("rejects creating the same table twice", async () => {
+            const table = new TableDto({minCapacity: 1, maxCapacity: 2, name: "Tisch"});
+            await service.createTable(table);
+
+            await expect(service.createTable(table)).rejects.toThrow(`Table ${table.id} already exists`);
+        });
+
+        test("propagates errors of the event store", async () => {
             const failure = new Error("Database unavailable");
-            repository.upsert.mockRejectedValue(failure);
+            jest.spyOn(eventStore, "append").mockRejectedValue(failure);
 
-            await expect(service.saveTable(new TableDto({
-                minCapacity: 1,
-                maxCapacity: 2,
-                name: "Tisch"
-            }))).rejects.toBe(failure);
+            await expect(service.createTable(new TableDto({minCapacity: 1, maxCapacity: 2, name: "Tisch"}))).rejects.toBe(failure);
         });
     });
-    describe("updateTable", () => {
 
+    describe("getAllTables", () => {
         test("propagates errors when loading tables", async () => {
             const failure = new Error("Database unavailable");
-            repository.getAll.mockRejectedValue(failure);
+            jest.spyOn(eventStore, "getEvents").mockRejectedValue(failure);
 
             await expect(service.getAllTables()).rejects.toBe(failure);
         });
+    });
 
-        test("updates table with known setup status", async () => {
-            const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
-            table.id = "table-1";
-            repository.getById.mockResolvedValue(table);
-            repository.upsert.mockResolvedValue(table);
+    describe("updateTable", () => {
+        test("records name and setup status changes and the view reflects them", async () => {
+            const table = await storeTable(eventStore, {name: "Fenster", setupStatus: "SET_UP"});
 
-            await service.updateTable("table-1", {
+            const events = await service.updateTable(table.id, {
                 name: "Tisch 7",
                 isActive: true,
                 setupStatus: "BROKEN",
                 reason: "test"
             });
 
-            expect(repository.upsert).toHaveBeenCalledTimes(1);
-            expect(repository.upsert).toHaveBeenCalledWith(expect.objectContaining({
-                id: "table-1",
+            expect(events.map(event => event.eventType)).toEqual(["TABLE_NAME_CHANGED", "TABLE_SETUP_STATUS_CHANGED"]);
+            expect(events.map(event => event.version)).toEqual([2, 3]);
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({
+                id: table.id,
                 name: "Tisch 7",
                 isActive: true,
                 setupStatus: "BROKEN"
-            }));
+            });
+        });
+
+        test("records a community table change as TABLE_STATE_CHANGED", async () => {
+            const table = await storeTable(eventStore, {communityTable: false});
+
+            const [event] = await service.updateTable(table.id, {
+                name: table.name,
+                isActive: true,
+                communityTable: true,
+                reason: "Umbau"
+            });
+
+            expect(event).toMatchObject({eventType: "TABLE_STATE_CHANGED", payload: {oldState: "STANDARD", newState: "COMMUNITY"}});
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({isCommunityTable: true});
+        });
+
+        test("writes nothing when nothing changes", async () => {
+            const table = await storeTable(eventStore);
+
+            await expect(service.updateTable(table.id, {name: table.name, isActive: true, reason: "test"})).resolves.toEqual([]);
+            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
         });
 
         test("rejects table update with unknown setup status", async () => {
-            const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
-            table.id = "table-1";
-            repository.getById.mockResolvedValue(table);
+            const table = await storeTable(eventStore, {setupStatus: "SET_UP"});
 
-            await expect(service.updateTable("table-1", {
+            await expect(service.updateTable(table.id, {
                 name: "Tisch 7",
                 isActive: true,
                 setupStatus: "INVALID_STATUS",
                 reason: "test"
             })).rejects.toThrow("Unsupported table setup status: INVALID_STATUS");
 
-            expect(repository.upsert).not.toHaveBeenCalled();
+            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
         });
 
         test.each([
             ["empty", ""],
             ["whitespace", "   "]
         ])("rejects table update with %s reason", async (_label, reason) => {
-            const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
-            table.id = "table-1";
-            repository.getById.mockResolvedValue(table);
+            const table = await storeTable(eventStore, {setupStatus: "SET_UP"});
 
-            await expect(service.updateTable("table-1", {
+            await expect(service.updateTable(table.id, {
                 name: "Tisch 7",
                 isActive: true,
                 setupStatus: "UNKNOWN",
                 reason
             })).rejects.toThrow("Reason is required");
 
-            expect(repository.upsert).not.toHaveBeenCalled();
+            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
+        });
+
+        test("rejects update of an unknown table", async () => {
+            await expect(service.updateTable("unknown", {name: "Tisch", isActive: true, reason: "test"}))
+                .rejects.toThrow("Table unknown not found");
         });
 
         test("previews affected reservations for deactivation", async () => {
-            const tableId = "table-1";
-            repository.getById.mockImplementation(async (id: string) => {
-                if (id !== tableId) return null;
-                const table = new TableEntity(2, 4, "Window", false, "square", true, "SET_UP");
-                table.id = tableId;
-                return table;
-            });
+            const table = await storeTable(eventStore, {name: "Window", minCapacity: 2, setupStatus: "SET_UP"});
             reservations.read.mockResolvedValue([
                 {
                     id: "r1",
@@ -179,7 +184,7 @@ describe("TableService", () => {
                     email: "a@example.com",
                     name: "A",
                     quantity: 2,
-                    tables: [{tableId}]
+                    tables: [{tableId: table.id}]
                 },
                 {
                     id: "r2",
@@ -191,95 +196,80 @@ describe("TableService", () => {
                 }
             ]);
 
-            const result = await service.prepareDeactivation(tableId, new Date("2030-01-15T00:00:00.000Z"));
+            const result = await service.prepareDeactivation(table.id, new Date("2030-01-15T00:00:00.000Z"));
 
-            expect(result.tableId).toBe(tableId);
+            expect(result.tableId).toBe(table.id);
             expect(result.affectedReservations).toHaveLength(1);
             expect(result.affectedReservations[0]).toMatchObject({reservationId: "r1", name: "A", quantity: 2});
         });
 
         test("rejects deactivation preview for unknown table", async () => {
-            repository.getById.mockResolvedValue(null);
-
             await expect(service.prepareDeactivation("unknown")).rejects.toThrow("Table unknown not found");
             expect(reservations.read).not.toHaveBeenCalled();
         });
 
-        test("update a table deactivation triggers event store", async () => {
-            const table = new TableEntity(1, 4, "Fenster", false, "square", true, "SET_UP");
-            table.id = "table-1";
-            repository.getById.mockResolvedValue(table);
-            repository.upsert.mockResolvedValue(table);
-            reservations.read.mockResolvedValue([]);
-            const writeEventStore = {
-                appendEvent: jest.fn()
-            };
-            service = new TableService(repository, {
-                tables: [],
-                opens: new TimeOfDay(8),
-                lastSeating: new TimeOfDay(20, 30),
-                seatingDuration: dayjs.duration({minutes: 100})
-            }, reservations, writeEventStore);
+        test("deactivation records TABLE_DEACTIVATED", async () => {
+            const table = await storeTable(eventStore, {setupStatus: "SET_UP"});
 
-            await service.updateTable("table-1", {
-                name: "Tisch 7",
+            await service.updateTable(table.id, {
+                name: table.name,
                 isActive: false,
                 setupStatus: "SET_UP",
                 reason: "test"
             });
 
-            expect(writeEventStore.appendEvent).toHaveBeenCalledTimes(1);
-            expect(writeEventStore.appendEvent).toHaveBeenCalledWith(expect.objectContaining({
-                eventType: "TABLE_DEACTIVATED",
-                tableId: "table-1",
-                createdBy: "system",
-                payload: {isActive: false},
-                reasonCode: "MANUAL_UPDATE"
-            }));
+            expect(await eventStore.getEventsById(table.id)).toEqual([
+                expect.objectContaining({eventType: "TABLE_CREATED"}),
+                expect.objectContaining({
+                    eventType: "TABLE_DEACTIVATED",
+                    tableId: table.id,
+                    createdBy: "system",
+                    payload: {isActive: false},
+                    reason: "test",
+                    version: 2
+                })
+            ]);
         });
 
-        test("update a table activation with status change triggers twice event store", async () => {
-            const table = new TableEntity(1, 4, "Fenster", false, "square", false, "UNKNOWN");
-            table.id = "table-1";
-            repository.getById.mockResolvedValue(table);
-            repository.upsert.mockResolvedValue(table);
-            reservations.read.mockResolvedValue([]);
-            const writeEventStore = {
-                appendEvent: jest.fn()
-            };
-            service = new TableService(repository, {
-                tables: [],
-                opens: new TimeOfDay(8),
-                lastSeating: new TimeOfDay(20, 30),
-                seatingDuration: dayjs.duration({minutes: 100})
-            }, reservations, writeEventStore);
+        test("blocked deactivation writes none of the requested changes", async () => {
+            const table = await storeTable(eventStore, {name: "Fenster"});
+            reservations.read.mockResolvedValue([{
+                id: "r1", at: new Date(), email: "a@example.com", name: "A", quantity: 2, tables: [{tableId: table.id}]
+            }]);
 
-            await service.updateTable("table-1", {
-                name: "Tisch 7",
+            await expect(service.updateTable(table.id, {name: "Balkon", isActive: false, reason: "test"}))
+                .rejects.toThrow("because it has 1 affected reservations");
+
+            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({name: "Fenster", isActive: true});
+        });
+
+        test("activation with status change records both events with the reason", async () => {
+            const table = await storeTable(eventStore, {isActive: false, setupStatus: "UNKNOWN"});
+
+            const events = await service.updateTable(table.id, {
+                name: table.name,
                 isActive: true,
                 setupStatus: "SET_UP",
                 reason: "restored"
             });
 
-            expect(writeEventStore.appendEvent).toHaveBeenCalledTimes(2);
-            const appendedEvents = writeEventStore.appendEvent.mock.calls.map(([event]) => event);
-            expect(appendedEvents).toHaveLength(2);
-            expect(appendedEvents).toEqual(expect.arrayContaining([
+            expect(events).toEqual([
                 expect.objectContaining({
                     eventType: "TABLE_ACTIVATED",
-                    tableId: "table-1",
+                    tableId: table.id,
                     createdBy: "system",
                     payload: {isActive: true},
-                    reasonCode: "MANUAL_UPDATE"
+                    reason: "restored"
                 }),
                 expect.objectContaining({
                     eventType: "TABLE_SETUP_STATUS_CHANGED",
-                    tableId: "table-1",
+                    tableId: table.id,
                     createdBy: "system",
                     payload: {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"},
-                    reasonCode: "RESTORED"
+                    reason: "restored"
                 })
-            ]));
-        })
+            ]);
+        });
     });
 });

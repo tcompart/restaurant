@@ -18,7 +18,7 @@ const express = require('express')
 const bodyParser = require('body-parser')
 
 import os from "node:os";
-import {closeDatabaseConnections, getTableRepository} from "./bootstrap/service-injection";
+import {closeDatabaseConnections, getTableEventStore} from "./bootstrap/service-injection";
 import {getPort, isProduction} from "./bootstrap/environment";
 
 const app = express()
@@ -53,8 +53,8 @@ app.patch('/tables/:tableId/status', changeTableStatusRoute());
 app.get('/tables/tasks', getReservationTasksRoute());
 app.patch('/tables/tasks/:taskId/complete', completeReservationTaskRoute());
 
-export async function startServer(tableRepository = getTableRepository()) {
-  const initializationService = new TableInitializationService(tableRepository);
+export async function startServer(tableEvents = getTableEventStore()) {
+  const initializationService = new TableInitializationService(tableEvents);
   await initializationService.initializeTables(configuration.tables);
   if (shuttingDown) return;
 

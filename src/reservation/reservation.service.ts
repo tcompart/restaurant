@@ -1,7 +1,7 @@
 import Table from "../table/table";
 import {Seating} from "./seating";
 import MaitreDeSalle from "./maitreDeSalle";
-import {TableRepository} from "../table/table.repository";
+import {TableView} from "../table/history/table.view.service";
 import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
 import {ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
 import {ReservationTaskType} from "../reservationTask/reservationTask";
@@ -11,18 +11,18 @@ import {TableNotAvailableError, TooManyReservationError} from "../error/errorHan
 
 export default class ReservationService {
     private readonly _repository: ReservationRepository;
-    private readonly _tableRepository: TableRepository;
+    private readonly _tableView: TableView;
     private readonly _configuration: Configuration;
     private readonly _taskRepository: ReservationTaskRepository;
 
     constructor(
         repo: ReservationRepository,
-        tableRepo: TableRepository,
+        tableView: TableView,
         configuration: Configuration,
         taskRepository: ReservationTaskRepository
     ) {
         this._repository = repo;
-        this._tableRepository = tableRepo;
+        this._tableView = tableView;
         this._configuration = configuration;
         this._taskRepository = taskRepository;
     }
@@ -133,7 +133,7 @@ export default class ReservationService {
         })));
     }
     private async getMaitreDeSalle(): Promise<MaitreDeSalle> {
-        const tables = await this._tableRepository.getActiveAndAvailableTables();
+        const tables = await this._tableView.getActiveAndAvailableTables();
         return new MaitreDeSalle(
             this._configuration.opens,
             this._configuration.lastSeating,

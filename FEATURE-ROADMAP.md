@@ -33,56 +33,29 @@ Ziel dieser Phase ist es, den Tischreservierungs- und Platzierungsprozess vollst
 
 #### 1.2.3 Tischkombinationen (`TableCombination`) inkl. Vorbereitungsaufgaben beim Zusammenstellen mehrerer Tische.
 
-#### 1.2.4 Event-Katalog fuer `TableStatusHistory` (MVP)
+#### 1.2.4 Tisch-Historie als Event-Stream
 
-Die Historie wird als Event-Stream pro Tisch gefuehrt. Der aktuelle Zustand eines Tisches ist eine Projektion aus den Events (chronologisch nach Version pro `tableId`).
+Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Daraus ergibt sich jederzeit der aktuelle Zustand eines Tisches und nachvollziehbar, wer wann was warum geändert hat.
 
-**MVP Event Types (stabil und aggregierbar):**
+**Ereignisse:** Tisch angelegt, umbenannt, aktiviert/deaktiviert, Aufbaustatus geändert, zwischen Standard- und Gemeinschaftstisch gewechselt. Eine Begründung ist bei jeder Änderung Pflicht.
 
-- `TABLE_STATUS_INITIALIZED`
-- `TABLE_ACTIVATED`
-- `TABLE_DEACTIVATED`
-- `TABLE_SETUP_STATUS_CHANGED`
+**Erreicht:**
 
-**MVP Reason Codes (aggregierbar):**
+- Die Historie ist die einzige Quelle für den Tischzustand; Reservierungen und Aufgaben lesen daraus.
+- Eine Änderung wird ganz oder gar nicht übernommen – etwa keine Umbenennung, wenn die gleichzeitige Deaktivierung an bestehenden Reservierungen scheitert.
+- Bestehende Tische wurden samt vorhandener Historie übernommen; jeder Tisch hat einen nachvollziehbaren Anfangszustand.
 
-- `UNKNOWN`
-- `MANUAL_UPDATE`
-- `BROKEN`
-- `MISSING`
-- `RENOVATION`
-- `SEASONAL_STORAGE`
-- `RESTORED`
+**Nächste Schritte:**
 
-**Event-Felder pro Historieneintrag:**
+- Gleichzeitige Änderungen am selben Tisch erkennen und mit einem verständlichen Konflikt (`409`) ablehnen.
+- Wechsel zwischen Standard- und Gemeinschaftstisch über die API anbieten.
+- Form und Kapazitäten änderbar machen.
 
-- `id`
-- `tableId`
-- `eventType`
-- `reasonCode`
-- `version` (beginnend bei 1, monoton pro `tableId`; eindeutige Kombination aus `tableId` und `version`)
-- `occurredAt` (fachlicher Zeitpunkt)
-- `createdAt` (technischer Schreibzeitpunkt)
-- `createdBy`
-- `payload` (JSON fuer zusaetzliche Details)
+**Kombinationen und Auflösung:**
 
-**Beispiel-Payloads (MVP):**
-
-- `TABLE_STATUS_INITIALIZED`:
-  - `{ "isActive": true, "setupStatus": "UNKNOWN" }`
-- `TABLE_DEACTIVATED`:
-  - `{ "isActive": false, "note": "Safety issue observed" }`
-- `TABLE_SETUP_STATUS_CHANGED`:
-  - `{ "from": "SET_UP", "to": "BROKEN", "note": "Leg unstable" }`
-  - `{ "from": "SET_UP", "to": "STORED", "note": "Moved to storage after service" }`
-
-Das initiale Event bildet den Ausgangszustand der beiden Statusfelder ab. Bestehende Tische benoetigen bei der Einfuehrung einen entsprechenden Ausgangseintrag; der Schemaentwurf allein erzeugt noch keine Events. Alle spaeteren Statusaenderungen und die Aktualisierung der Projektion muessen atomar erfolgen. Parallele Schreibvorgaenge muessen gegen dieselbe erwartete Stream-Version abgesichert werden; der Unique-Constraint allein garantiert keine lueckenlose Folge.
-
-**Regel fuer Kombinationen / Aufloesung:**
-
-- Das Kombinieren/Aufloesen wird pro beteiligtem Tisch ueber `TABLE_SETUP_STATUS_CHANGED` abgebildet, falls sich der setupStatus aendert.
-- Beispiel Aufloesung: Ein Teil der Tische bleibt `SET_UP`, andere wechseln nach `STORED`.
-- Spaeter koennen optionale Gruppen-Events (`TABLE_COMBINATION_CREATED`, `TABLE_COMBINATION_RELEASED`) ergaenzt werden; fuer das MVP sind sie nicht erforderlich.
+- Werden Tische zusammengestellt oder wieder getrennt, hält die Historie das je beteiligtem Tisch als Änderung seines Aufbaustatus fest.
+- Beispiel Auflösung: Ein Teil der Tische bleibt aufgebaut, die übrigen werden weggeräumt.
+- Später kann die Kombination selbst als eigenes Ereignis erfasst werden (zusammengestellt/aufgelöst); für den Start ist das nicht nötig.
 
 #### Das Grundproblem: Feste 4er-Tische vs. Realität
 
@@ -114,7 +87,7 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 
 - **`TableController`:** API-Anfragen für die Tischverwaltung entgegennehmen, Eingaben prüfen und Ergebnisse oder Fehler zurückgeben.
 - **`TableService`:** Regeln für das Anlegen, Ändern und Deaktivieren von Tischen sowie die Behandlung betroffener Reservierungen koordinieren.
-- **`TableRepository`:** Tischbestand und Status dauerhaft speichern und abrufen; die konkrete Datenbankanbindung von der Fachlogik trennen.
+- **Tisch-Historie:** Tischbestand und Status als Ereignisse dauerhaft speichern; der aktuelle Zustand wird daraus abgeleitet (siehe 1.2.4).
 - **Identität und Bestand:** Jeder physische Tisch erhält beim Anlegen eine dauerhafte interne ID sowie eine unabhängig änderbare sichtbare Bezeichnung. Kapazitäten, Form und gegebenenfalls Gemeinschaftsnutzung sind je Tisch konfigurierbar. IDs werden nicht wiederverwendet; historische Zuordnungen bleiben erhalten.
 - **Reservierungen:** Tischzuordnungen dauerhaft speichern und die Belegung für Zeiträume nachvollziehbar machen. Für bestehende Reservierungen ohne feste Zuordnung ist ein Übergangskonzept erforderlich.
 - **Buchbarkeit und Aufbau:** Buchbarkeit und physischer Aufbauzustand getrennt verwalten. Die Service-Übersicht zeigt die Zustände und anstehende Aufgaben wie Aufstellen oder Wegräumen; das Personal kann Aufgaben als erledigt markieren.

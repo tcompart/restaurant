@@ -1,8 +1,8 @@
-import {Configuration, Default} from "../configuration/configuration";
 import Table from "./table";
-import {TableRepository} from "./table.repository";
 import TableService from "./table.service";
 import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
+import {EventStore, InMemoryEventStore} from "./history/event.repository";
+import {TableViewService} from "./history/table.view.service";
 
 interface TableChangeRequest {
     tableId: string;
@@ -14,15 +14,12 @@ interface TableChangeRequest {
 
 export class TableController {
     private readonly _service: TableService;
-    private readonly _configuration: Configuration;
 
     constructor(
-        tableRepository: TableRepository,
-        reservationRepository: ReservationRepository = new InMemoryReservationRepository(),
-        configuration: Configuration = new Default()
+        eventStore: EventStore = new InMemoryEventStore(),
+        reservationRepository: ReservationRepository = new InMemoryReservationRepository()
     ) {
-        this._service = new TableService(tableRepository, configuration, reservationRepository);
-        this._configuration = configuration;
+        this._service = new TableService(eventStore, new TableViewService(eventStore), reservationRepository);
     }
 
     getAllTables(): Promise<Table[]> {
@@ -33,5 +30,4 @@ export class TableController {
         await this._service.updateTable(tableId, {name, isActive, reason, setupStatus: tableStatus});
         return this._service.getTableById(tableId);
     }
-
 }

@@ -2,9 +2,9 @@ import request from "supertest";
 import app from "./app";
 import os from "os";
 import * as services from "./bootstrap/service-injection";
-import {InMemoryTableRepository} from "./table/table.repository";
-import {TableDto} from "./table/table";
-import {getTableRepository} from "./bootstrap/service-injection";
+import {getTableEventStore} from "./bootstrap/service-injection";
+import {InMemoryEventStore} from "./table/history/event.repository";
+import {storeTable} from "./table/table.test.fixture";
 import TableInitializationService from "./table/table.initialization.service";
 import {configuration} from "./routes";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
@@ -14,8 +14,7 @@ describe('Restaurant', () => {
   let host = os.hostname().toLowerCase();
 
   beforeEach(async () => {
-    const repository = getTableRepository();
-    await new TableInitializationService(repository)
+    await new TableInitializationService(getTableEventStore())
         .initializeTables(configuration.tables);
   });
 
@@ -133,10 +132,10 @@ describe('Restaurant', () => {
 
   test('a reservation is visible to subsequent availability and calendar requests', async () => {
     const database = new InMemoryReservationRepository();
-    const tableDatabase = new InMemoryTableRepository();
-    await tableDatabase.upsert(new TableDto({maxCapacity: 10, name: 'Test Table', shape: 'square', setupStatus: 'SET_UP'}));
+    const tableDatabase = new InMemoryEventStore();
+    await storeTable(tableDatabase, {maxCapacity: 10, name: 'Test Table', shape: 'square', setupStatus: 'SET_UP'});
     const repository = jest.spyOn(services, 'getReservationRepository').mockReturnValue(database);
-    const tableRepository = jest.spyOn(services, 'getTableRepository').mockReturnValue(tableDatabase);
+    const tableRepository = jest.spyOn(services, 'getTableEventStore').mockReturnValue(tableDatabase);
     try {
       const at = new Date();
       at.setDate(at.getDate() + 1);

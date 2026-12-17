@@ -6,18 +6,8 @@ import {ReservationDTO} from "./reservation";
 const prisma = createPrismaClient();
 const repository = new DatabaseReservationRepository(prisma);
 
-async function createTable(name: string) {
-    return prisma.table.create({
-        data: {
-            name,
-            shape: "square",
-            minCapacity: 1,
-            maxCapacity: 4,
-            communityTable: false,
-            isActive: true,
-            setupStatus: "SET_UP"
-        }
-    });
+async function createTable(_name: string) {
+    return prisma.table.create({data: {}});
 }
 
 describe("DatabaseReservationRepository integration", () => {
@@ -26,6 +16,7 @@ describe("DatabaseReservationRepository integration", () => {
         await prisma.reservationTask.deleteMany();
         await prisma.reservationTable.deleteMany();
         await prisma.reservation.deleteMany();
+        await prisma.tableHistory.deleteMany();
         await prisma.table.deleteMany();
     });
 

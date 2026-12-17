@@ -1,4 +1,4 @@
-import {closeDatabaseConnections, getReservationRepository, getTableRepository} from "./service-injection";
+import {closeDatabaseConnections, getReservationRepository, getTableEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
@@ -57,11 +57,11 @@ describe('service-injection', () => {
     await withEnv({NODE_ENV: 'PROD', DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
       try {
         expect(getReservationRepository()).toBe(getReservationRepository());
-        expect(getTableRepository()).toBe(getTableRepository());
+        expect(getTableEventStore()).toBe(getTableEventStore());
       } finally {
         await closeDatabaseConnections();
       }
-      expect(getTableRepository()).not.toBe(undefined);
+      expect(getTableEventStore()).toBeDefined();
       await closeDatabaseConnections();
     });
   });

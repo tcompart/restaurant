@@ -1,0 +1,264 @@
+import {Client} from "pg";
+import {readdirSync, readFileSync} from "node:fs";
+import {join} from "node:path";
+import {randomUUID} from "node:crypto";
+import {PrismaClient} from "@prisma/client";
+import {createPrismaClient} from "./client";
+import {getDatabaseUrl} from "../bootstrap/environment";
+import {DatabaseEventRepository} from "../table/history/event.repository";
+import {TableViewService} from "../table/history/table.view.service";
+import TableService from "../table/table.service";
+import {TableDto} from "../table/table";
+
+const MIGRATIONS_DIR = join(__dirname, "../../prisma/migrations");
+const EVENT_STREAM_MIGRATION = "20261217100000_table_as_event_stream";
+const MIGRATIONS = readdirSync(MIGRATIONS_DIR, {withFileTypes: true})
+    .filter(entry => entry.isDirectory())
+    .map(entry => entry.name)
+    .sort();
+const BEFORE_EVENT_STREAM = MIGRATIONS.filter(name => name < EVENT_STREAM_MIGRATION);
+const FROM_EVENT_STREAM = MIGRATIONS.filter(name => name >= EVENT_STREAM_MIGRATION);
+
+function databaseUrl(database: string): string {
+    const url = new URL(getDatabaseUrl("postgresql://postgres:postgres@localhost:5432/postgres"));
+    url.pathname = `/${database}`;
+    return url.toString();
+}
+
+async function withClient<T>(url: string, work: (client: Client) => Promise<T>): Promise<T> {
+    const client = new Client({connectionString: url});
+    await client.connect();
+    try {
+        return await work(client);
+    } finally {
+        await client.end();
+    }
+}
+
+async function applyMigrations(client: Client, names: string[]): Promise<void> {
+    for (const name of names) {
+        await client.query(readFileSync(join(MIGRATIONS_DIR, name, "migration.sql"), "utf8"));
+    }
+}
+
+type LegacyTable = {
+    id: string;
+    name: string;
+    shape: string;
+    minCapacity: number;
+    maxCapacity: number;
+    communityTable: boolean;
+    isActive: boolean;
+    setupStatus: string;
+};
+
+type LegacyEvent = {
+    tableId: string;
+    eventType: "TABLE_STATUS_INITIALIZED" | "TABLE_ACTIVATED" | "TABLE_DEACTIVATED" | "TABLE_SETUP_STATUS_CHANGED";
+    version: number;
+    reasonCode: string;
+    payload: object;
+    occurredAt: string;
+};
+
+async function insertLegacyTable(client: Client, table: LegacyTable): Promise<void> {
+    await client.query(
+        `INSERT INTO "Table" ("id", "name", "shape", "minCapacity", "maxCapacity", "communityTable", "isActive", "setupStatus")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [table.id, table.name, table.shape, table.minCapacity, table.maxCapacity, table.communityTable, table.isActive, table.setupStatus]
+    );
+}
+
+async function insertLegacyEvent(client: Client, event: LegacyEvent): Promise<void> {
+    await client.query(
+        `INSERT INTO "TableHistory" ("id", "eventType", "tableId", "version", "createdBy", "occurredAt", "reasonCode", "payload")
+         VALUES ($1, $2, $3, $4, 'system', $5, $6, $7)`,
+        [randomUUID(), event.eventType, event.tableId, event.version, event.occurredAt, event.reasonCode, JSON.stringify(event.payload)]
+    );
+}
+
+describe("migration to the table event stream", () => {
+    const adminUrl = databaseUrl("postgres");
+    let database: string;
+    let prisma: PrismaClient | undefined;
+
+    beforeEach(async () => {
+        database = `migration_test_${randomUUID().split("-").join("")}`;
+        await withClient(adminUrl, client => client.query(`CREATE DATABASE "${database}"`));
+    });
+
+    afterEach(async () => {
+        await prisma?.$disconnect();
+        prisma = undefined;
+        await withClient(adminUrl, client => client.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`));
+    });
+
+    test("applies all migrations to an empty database and leaves a working event store", async () => {
+        await withClient(databaseUrl(database), client => applyMigrations(client, MIGRATIONS));
+
+        const columns = await withClient(databaseUrl(database), client => client.query(
+            `SELECT column_name FROM information_schema.columns WHERE table_name = 'Table' ORDER BY column_name`
+        ));
+        expect(columns.rows.map(row => row.column_name)).toEqual(["id"]);
+
+        prisma = createPrismaClient(databaseUrl(database));
+        const eventStore = new DatabaseEventRepository(prisma);
+        const view = new TableViewService(eventStore);
+        expect(await view.getAllTables()).toEqual([]);
+
+        const table = await new TableService(eventStore, view).createTable(new TableDto({minCapacity: 2, maxCapacity: 4, name: "Neu", shape: "round"}));
+        expect(await view.getAllTables()).toEqual([table]);
+    });
+
+    describe("on a database with the former schema, tables and events", () => {
+        const tables: LegacyTable[] = [
+            // No history at all.
+            {id: "plain", name: "Ohne Historie", shape: "square", minCapacity: 2, maxCapacity: 4, communityTable: false, isActive: true, setupStatus: "SET_UP"},
+            // Stream opened by TABLE_STATUS_INITIALIZED with the empty payload the former code wrote.
+            {id: "initialized", name: "Initialisiert", shape: "round", minCapacity: 1, maxCapacity: 8, communityTable: true, isActive: false, setupStatus: "SET_UP"},
+            // Stream without initial event, with version gaps and the early from/to payload notation.
+            {id: "uninitialized", name: "Ohne Anfang", shape: "square", minCapacity: 4, maxCapacity: 6, communityTable: false, isActive: true, setupStatus: "BROKEN"},
+            // Stream that does not match the row any more and contains a superfluous second initialization.
+            {id: "drifted", name: "Abweichend", shape: "square", minCapacity: 1, maxCapacity: 2, communityTable: false, isActive: false, setupStatus: "STORED"}
+        ];
+        const events: LegacyEvent[] = [
+            {tableId: "initialized", eventType: "TABLE_STATUS_INITIALIZED", version: 1, reasonCode: "UNKNOWN", payload: {}, occurredAt: "2026-12-01T10:00:00Z"},
+            {tableId: "initialized", eventType: "TABLE_SETUP_STATUS_CHANGED", version: 2, reasonCode: "RESTORED", payload: {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"}, occurredAt: "2026-12-02T10:00:00Z"},
+            {tableId: "initialized", eventType: "TABLE_DEACTIVATED", version: 3, reasonCode: "RENOVATION", payload: {isActive: false}, occurredAt: "2026-12-03T10:00:00Z"},
+
+            {tableId: "uninitialized", eventType: "TABLE_DEACTIVATED", version: 2, reasonCode: "BROKEN", payload: {isActive: false}, occurredAt: "2026-12-01T10:00:00Z"},
+            {tableId: "uninitialized", eventType: "TABLE_ACTIVATED", version: 5, reasonCode: "MANUAL_UPDATE", payload: {isActive: true}, occurredAt: "2026-12-02T10:00:00Z"},
+            {tableId: "uninitialized", eventType: "TABLE_SETUP_STATUS_CHANGED", version: 7, reasonCode: "BROKEN", payload: {from: "STORED", to: "BROKEN", note: "Leg unstable"}, occurredAt: "2026-12-03T10:00:00Z"},
+
+            {tableId: "drifted", eventType: "TABLE_STATUS_INITIALIZED", version: 1, reasonCode: "UNKNOWN", payload: {isActive: true, setupStatus: "SET_UP"}, occurredAt: "2026-12-01T10:00:00Z"},
+            {tableId: "drifted", eventType: "TABLE_STATUS_INITIALIZED", version: 2, reasonCode: "UNKNOWN", payload: {}, occurredAt: "2026-12-02T10:00:00Z"}
+        ];
+
+        const historyOf = async (tableId: string) => (await withClient(databaseUrl(database), client => client.query(
+            `SELECT "eventType", "version", "createdBy", "reason", "payload" FROM "TableHistory" WHERE "tableId" = $1 ORDER BY "version"`,
+            [tableId]
+        ))).rows;
+
+        beforeEach(async () => {
+            await withClient(databaseUrl(database), async client => {
+                await applyMigrations(client, BEFORE_EVENT_STREAM);
+                for (const table of tables) {
+                    await insertLegacyTable(client, table);
+                }
+                for (const event of events) {
+                    await insertLegacyEvent(client, event);
+                }
+                await client.query(`INSERT INTO "Reservation" ("id", "at", "name", "email", "quantity") VALUES ('r1', now(), 'Gast', 'gast@example.com', 2)`);
+                await client.query(`INSERT INTO "ReservationTable" ("reservationId", "tableId") VALUES ('r1', 'initialized')`);
+                await client.query(
+                    `INSERT INTO "ReservationTask" ("id", "reservationId", "taskType", "reason", "dueAt", "createdBy")
+                     VALUES ('task1', 'r1', 'PREPARE_TABLE', 'Vorbereiten', now(), 'system')`
+                );
+                await client.query(`INSERT INTO "ReservationTaskTable" ("taskId", "tableId") VALUES ('task1', 'drifted')`);
+
+                await applyMigrations(client, FROM_EVENT_STREAM);
+            });
+            prisma = createPrismaClient(databaseUrl(database));
+        });
+
+        const db = (): PrismaClient => {
+            if (!prisma) throw new Error("Database not migrated");
+            return prisma;
+        };
+
+        test("replaying every stream yields exactly the former table state", async () => {
+            const view = new TableViewService(new DatabaseEventRepository(db()));
+
+            const replayed = JSON.parse(JSON.stringify(await view.getAllTables()));
+
+            expect(replayed).toHaveLength(tables.length);
+            expect(replayed).toEqual(expect.arrayContaining(tables.map(table => ({
+                id: table.id,
+                name: table.name,
+                shape: table.shape,
+                minCapacity: table.minCapacity,
+                maxCapacity: table.maxCapacity,
+                isCommunityTable: table.communityTable,
+                isActive: table.isActive,
+                setupStatus: table.setupStatus
+            }))));
+        });
+
+        test("every stream starts with a complete TABLE_CREATED and has gapless versions", async () => {
+            for (const table of tables) {
+                const history = await historyOf(table.id);
+                expect(history[0]).toMatchObject({eventType: "TABLE_CREATED", version: 1});
+                expect(Object.keys(history[0].payload).sort()).toEqual(
+                    ["communityTable", "isActive", "maxCapacity", "minCapacity", "name", "setupStatus", "shape"]
+                );
+                expect(history.map(event => event.version)).toEqual(history.map((_event, index) => index + 1));
+            }
+        });
+
+        test("a table without history gets its current state as TABLE_CREATED", async () => {
+            expect(await historyOf("plain")).toEqual([expect.objectContaining({
+                eventType: "TABLE_CREATED",
+                createdBy: "migration",
+                payload: {name: "Ohne Historie", shape: "square", minCapacity: 2, maxCapacity: 4, communityTable: false, isActive: true, setupStatus: "SET_UP"}
+            })]);
+        });
+
+        test("a leading TABLE_STATUS_INITIALIZED becomes TABLE_CREATED with the reconstructed initial state", async () => {
+            expect(await historyOf("initialized")).toEqual([
+                expect.objectContaining({
+                    eventType: "TABLE_CREATED", version: 1, createdBy: "system", reason: "UNKNOWN",
+                    payload: {name: "Initialisiert", shape: "round", minCapacity: 1, maxCapacity: 8, communityTable: true, isActive: true, setupStatus: "UNKNOWN"}
+                }),
+                expect.objectContaining({eventType: "TABLE_SETUP_STATUS_CHANGED", version: 2, reason: "RESTORED", payload: {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"}}),
+                expect.objectContaining({eventType: "TABLE_DEACTIVATED", version: 3, reason: "RENOVATION"})
+            ]);
+        });
+
+        test("a stream without initial event gets a TABLE_CREATED in front and is renumbered", async () => {
+            expect(await historyOf("uninitialized")).toEqual([
+                expect.objectContaining({
+                    eventType: "TABLE_CREATED", version: 1, createdBy: "migration",
+                    payload: expect.objectContaining({isActive: true, setupStatus: "STORED"})
+                }),
+                expect.objectContaining({eventType: "TABLE_DEACTIVATED", version: 2, reason: "BROKEN"}),
+                expect.objectContaining({eventType: "TABLE_ACTIVATED", version: 3, reason: "MANUAL_UPDATE"}),
+                expect.objectContaining({
+                    eventType: "TABLE_SETUP_STATUS_CHANGED", version: 4,
+                    payload: {oldSetupStatus: "STORED", newSetupStatus: "BROKEN", note: "Leg unstable"}
+                })
+            ]);
+        });
+
+        test("a stream that drifted from the table row is reconciled by appended events", async () => {
+            expect(await historyOf("drifted")).toEqual([
+                expect.objectContaining({
+                    eventType: "TABLE_CREATED", version: 1,
+                    payload: expect.objectContaining({isActive: true, setupStatus: "SET_UP"})
+                }),
+                expect.objectContaining({eventType: "TABLE_DEACTIVATED", version: 2, createdBy: "migration"}),
+                expect.objectContaining({
+                    eventType: "TABLE_SETUP_STATUS_CHANGED", version: 3, createdBy: "migration",
+                    payload: {oldSetupStatus: "SET_UP", newSetupStatus: "STORED"}
+                })
+            ]);
+        });
+
+        test("keeps reservations and tasks linked to their tables", async () => {
+            await expect(db().reservationTable.findMany()).resolves.toEqual([{reservationId: "r1", tableId: "initialized"}]);
+            await expect(db().reservationTaskTable.findMany()).resolves.toEqual([{taskId: "task1", tableId: "drifted"}]);
+            await expect(db().table.findMany({orderBy: {id: "asc"}})).resolves.toEqual(
+                tables.map(table => ({id: table.id})).sort((left, right) => left.id.localeCompare(right.id))
+            );
+        });
+
+        test("the migrated streams accept new events", async () => {
+            const eventStore = new DatabaseEventRepository(db());
+            const view = new TableViewService(eventStore);
+
+            const [event] = await new TableService(eventStore, view).updateTable("uninitialized", {name: "Neuer Name", isActive: true, reason: "Umbenannt"});
+
+            expect(event).toMatchObject({eventType: "TABLE_NAME_CHANGED", version: 5});
+            await expect(view.getTableById("uninitialized")).resolves.toMatchObject({name: "Neuer Name", setupStatus: "BROKEN"});
+        });
+    });
+});

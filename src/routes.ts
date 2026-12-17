@@ -7,35 +7,36 @@ import {Default} from "./configuration/configuration";
 import {
     getReservationRepository,
     getReservationTaskRepository,
-    getTableRepository
+    getTableEventStore
 } from "./bootstrap/service-injection";
 import {BadRequest, ErrorHandling, ReservationTaskBlockedError} from "./error/errorHandling";
 import ReservationTaskService from "./reservationTask/reservation.task.service";
+import {TableViewService} from "./table/history/table.view.service";
 
 
 export const configuration = new Default();
 
 export function getReservationController(
     reservationRepo = getReservationRepository(),
-    tableRepo = getTableRepository(),
+    tableEvents = getTableEventStore(),
     taskRepo = getReservationTaskRepository()
 ) {
-    return new ReservationController(reservationRepo, tableRepo, configuration, taskRepo);
+    return new ReservationController(reservationRepo, new TableViewService(tableEvents), configuration, taskRepo);
 }
 
 export function getTableController(
-    tableRepo = getTableRepository(),
+    tableEvents = getTableEventStore(),
     reservationRepo = getReservationRepository()
 ) {
-    return new TableController(tableRepo, reservationRepo, configuration);
+    return new TableController(tableEvents, reservationRepo);
 }
 
 export function getReservationTaskController(
     taskRepo = getReservationTaskRepository(),
-    tableRepo = getTableRepository(),
+    tableEvents = getTableEventStore(),
     reservationRepo = getReservationRepository()
 ) {
-    return new ReservationTaskController(new ReservationTaskService(taskRepo, tableRepo, reservationRepo));
+    return new ReservationTaskController(new ReservationTaskService(taskRepo, new TableViewService(tableEvents), reservationRepo));
 }
 
 export function createReservationRoute() {

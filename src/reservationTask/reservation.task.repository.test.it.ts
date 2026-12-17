@@ -1,22 +1,11 @@
 import {DatabaseReservationTaskRepository} from "./reservation.task.repository";
 import {createPrismaClient} from "../prisma/client";
-import {TableSetupStatus} from "@prisma/client";
 
 const prisma = createPrismaClient();
 const repository = new DatabaseReservationTaskRepository(prisma);
 
-async function seedReservationWithTable(overrides?: { setupStatus?: TableSetupStatus }) {
-    const table = await prisma.table.create({
-        data: {
-            name: "Task table",
-            shape: "square",
-            minCapacity: 1,
-            maxCapacity: 4,
-            communityTable: false,
-            isActive: true,
-            setupStatus: overrides?.setupStatus ?? "SET_UP"
-        }
-    });
+async function seedReservationWithTable() {
+    const table = await prisma.table.create({data: {}});
 
     const reservation = await prisma.reservation.create({
         data: {
@@ -37,7 +26,7 @@ describe("DatabaseReservationTaskRepository", () => {
         await prisma.reservationTask.deleteMany();
         await prisma.reservationTable.deleteMany();
         await prisma.reservation.deleteMany();
-        await prisma.table.deleteMany();
+        await prisma.tableHistory.deleteMany();
     });
 
     afterAll(async () => {
@@ -45,7 +34,7 @@ describe("DatabaseReservationTaskRepository", () => {
     });
 
     test("creates task with table links and reads it back via list", async () => {
-        const {table, reservation} = await seedReservationWithTable({setupStatus: "STORED"});
+        const {table, reservation} = await seedReservationWithTable();
 
         const created = await repository.create({
             reservationId: reservation.id,

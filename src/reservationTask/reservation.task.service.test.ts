@@ -1,21 +1,23 @@
 import ReservationTaskService from "./reservation.task.service";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
-import {InMemoryTableRepository} from "../table/table.repository";
-import {TableDto, TableSetupStatus} from "../table/table";
+import {TableSetupStatus} from "../table/table";
+import {InMemoryEventStore} from "../table/history/event.repository";
+import {TableViewService} from "../table/history/table.view.service";
+import {changeSetupStatus, storeTable} from "../table/table.test.fixture";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";
 import {ReservationDTO} from "../reservation/reservation";
 import {ReservationTaskBlockedError} from "../error/errorHandling";
 
 const createFixture = () => {
     const taskRepository = new InMemoryReservationTaskRepository();
-    const tableRepository = new InMemoryTableRepository();
+    const eventStore = new InMemoryEventStore();
     const reservationRepository = new InMemoryReservationRepository();
-    const service = new ReservationTaskService(taskRepository, tableRepository, reservationRepository);
-    return {taskRepository, tableRepository, reservationRepository, service};
+    const service = new ReservationTaskService(taskRepository, new TableViewService(eventStore), reservationRepository);
+    return {taskRepository, eventStore, reservationRepository, service};
 };
 
-const createStoredTable = async (
-    repository: InMemoryTableRepository,
+const createStoredTable = (
+    eventStore: InMemoryEventStore,
     overrides: Partial<{
         minCapacity: number;
         maxCapacity: number;
@@ -23,13 +25,7 @@ const createStoredTable = async (
         isActive: boolean;
         setupStatus: TableSetupStatus;
     }> = {}
-) => repository.upsert(new TableDto({
-    minCapacity: 1,
-    maxCapacity: 4,
-    name: "Fenster",
-    isActive: true,
-    ...overrides
-}));
+) => storeTable(eventStore, overrides);
 
 describe("ReservationTaskService", () => {
 
@@ -44,8 +40,8 @@ describe("ReservationTaskService", () => {
     };
 
     test("lists tasks by status and dueAt range", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
+        const {service, taskRepository, eventStore} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "SET_UP"});
 
         await taskRepository.create({
             reservationId: "reservation-1",
@@ -75,8 +71,8 @@ describe("ReservationTaskService", () => {
     });
 
     test("completes clarification after table status is resolved", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch 12"});
+        const {service, taskRepository, eventStore} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "UNKNOWN", name: "Tisch 12"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-4",
@@ -87,12 +83,7 @@ describe("ReservationTaskService", () => {
             createdBy: "system"
         });
 
-        const updatedTable = await tableRepository.getById(table.id);
-        if (!updatedTable) {
-            throw new Error("Table not found");
-        }
-        updatedTable.setupStatus = "SET_UP";
-        await tableRepository.upsert(updatedTable);
+        await changeSetupStatus(eventStore, table, "SET_UP");
 
         const completed = await service.completeTask(task.id);
         expect(completed.status).toBe("DONE");
@@ -100,9 +91,9 @@ describe("ReservationTaskService", () => {
     });
 
     test("completes preparation task once table is SET_UP", async () => {
-        const {service, taskRepository, tableRepository, reservationRepository} = createFixture();
+        const {service, taskRepository, eventStore, reservationRepository} = createFixture();
         const readReservations = jest.spyOn(reservationRepository, "read");
-        const table = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch 14"});
+        const table = await createStoredTable(eventStore, {setupStatus: "STORED", name: "Tisch 14"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-6",
@@ -113,12 +104,7 @@ describe("ReservationTaskService", () => {
             createdBy: "system"
         });
 
-        const updatedTable = await tableRepository.getById(table.id);
-        if (!updatedTable) {
-            throw new Error("Table not found");
-        }
-        updatedTable.setupStatus = "SET_UP";
-        await tableRepository.upsert(updatedTable);
+        await changeSetupStatus(eventStore, table, "SET_UP");
 
         const completed = await service.completeTask(task.id);
         expect(completed.status).toBe("DONE");
@@ -127,9 +113,9 @@ describe("ReservationTaskService", () => {
     });
 
     test("completes combination task when all tables are SET_UP and free", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const tableA = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch E"});
-        const tableB = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch F"});
+        const {service, taskRepository, eventStore} = createFixture();
+        const tableA = await createStoredTable(eventStore, {setupStatus: "SET_UP", name: "Tisch E"});
+        const tableB = await createStoredTable(eventStore, {setupStatus: "SET_UP", name: "Tisch F"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-9",
@@ -145,8 +131,8 @@ describe("ReservationTaskService", () => {
     });
 
     test("blocks clarification completion while table is UNKNOWN", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch 11"});
+        const {service, taskRepository, eventStore} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "UNKNOWN", name: "Tisch 11"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-3",
@@ -164,8 +150,8 @@ describe("ReservationTaskService", () => {
     });
 
     test("blocks preparation completion while table is not SET_UP", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch 13"});
+        const {service, taskRepository, eventStore} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "STORED", name: "Tisch 13"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-5",
@@ -183,11 +169,11 @@ describe("ReservationTaskService", () => {
     });
 
     test("blocks combination completion while any table is not SET_UP", async () => {
-        const {service, taskRepository, tableRepository, reservationRepository} = createFixture();
+        const {service, taskRepository, eventStore, reservationRepository} = createFixture();
         const readReservations = jest.spyOn(reservationRepository, "read");
         const complete = jest.spyOn(taskRepository, "complete");
-        const tableA = await createStoredTable(tableRepository, {setupStatus: "STORED", name: "Tisch A"});
-        const tableB = await createStoredTable(tableRepository, {setupStatus: "UNKNOWN", name: "Tisch B"});
+        const tableA = await createStoredTable(eventStore, {setupStatus: "STORED", name: "Tisch A"});
+        const tableB = await createStoredTable(eventStore, {setupStatus: "UNKNOWN", name: "Tisch B"});
 
         const task = await taskRepository.create({
             reservationId: "reservation-7",
@@ -207,11 +193,11 @@ describe("ReservationTaskService", () => {
     });
 
     test("blocks combination completion while any table is occupied", async () => {
-        const {service, taskRepository, tableRepository, reservationRepository} = createFixture();
+        const {service, taskRepository, eventStore, reservationRepository} = createFixture();
         const readReservations = jest.spyOn(reservationRepository, "read");
         const complete = jest.spyOn(taskRepository, "complete");
-        const tableA = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch C"});
-        const tableB = await createStoredTable(tableRepository, {setupStatus: "SET_UP", name: "Tisch D"});
+        const tableA = await createStoredTable(eventStore, {setupStatus: "SET_UP", name: "Tisch C"});
+        const tableB = await createStoredTable(eventStore, {setupStatus: "SET_UP", name: "Tisch D"});
 
         const dueAt = new Date("2030-01-15T12:00:00.000Z");
         const task = await taskRepository.create({
@@ -240,8 +226,8 @@ describe("ReservationTaskService", () => {
     });
 
     test("rejects second completion of already done task", async () => {
-        const {service, taskRepository, tableRepository} = createFixture();
-        const table = await createStoredTable(tableRepository, {setupStatus: "SET_UP"});
+        const {service, taskRepository, eventStore} = createFixture();
+        const table = await createStoredTable(eventStore, {setupStatus: "SET_UP"});
         const task = await taskRepository.create({
             reservationId: "reservation-10",
             tableIds: [table.id],

@@ -1,4 +1,4 @@
-import {DatabaseTableRepository, InMemoryTableRepository, TableRepository} from "../table/table.repository";
+import {DatabaseEventRepository, EventStore, InMemoryEventStore} from "../table/history/event.repository";
 import {DatabaseReservationTaskRepository, InMemoryReservationTaskRepository, ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
 import {
     DatabaseReservationRepository,
@@ -10,13 +10,13 @@ import {PrismaClient} from "@prisma/client";
 import {createPrismaClient} from "../prisma/client";
 
 const reservationRepository = new InMemoryReservationRepository()
-const inMemoryTableRepository = new InMemoryTableRepository();
+const inMemoryTableEventStore = new InMemoryEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
 
 type DatabaseRepositories = {
     prisma: PrismaClient;
     reservations: DatabaseReservationRepository;
-    tables: DatabaseTableRepository;
+    tableEvents: DatabaseEventRepository;
     tasks: DatabaseReservationTaskRepository;
 };
 
@@ -32,7 +32,7 @@ function getDatabaseRepositories(): DatabaseRepositories {
         databaseRepositories = {
             prisma,
             reservations: new DatabaseReservationRepository(prisma),
-            tables: new DatabaseTableRepository(prisma),
+            tableEvents: new DatabaseEventRepository(prisma),
             tasks: new DatabaseReservationTaskRepository(prisma)
         };
     }
@@ -52,8 +52,9 @@ export function getReservationRepository(): ReservationRepository {
     return isProduction() ? getDatabaseRepositories().reservations : reservationRepository;
 }
 
-export function getTableRepository(): TableRepository {
-    return isProduction() ? getDatabaseRepositories().tables : inMemoryTableRepository;
+/** The table event store is the single source of truth for tables; read them through a TableView. */
+export function getTableEventStore(): EventStore {
+    return isProduction() ? getDatabaseRepositories().tableEvents : inMemoryTableEventStore;
 }
 
 export function getReservationTaskRepository(): ReservationTaskRepository {

@@ -1,23 +1,23 @@
 import {ListReservationTaskFilter, ReservationTaskRepository} from "./reservation.task.repository";
 import {ReservationTaskEntity, ReservationTaskStatus, TaskDto} from "./reservationTask";
-import {TableRepository} from "../table/table.repository";
+import {TableView} from "../table/history/table.view.service";
 import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
 import {CompletionBlocker, ReservationTaskCompletionPolicy} from "./reservation.task.completion.policy";
 import {ReservationTaskBlockedError} from "../error/errorHandling";
 
 export default class ReservationTaskService {
     private readonly taskRepository: ReservationTaskRepository;
-    private readonly tableRepository: TableRepository;
+    private readonly tableView: TableView;
     private readonly reservationRepository: ReservationRepository;
     private readonly completionPolicy = new ReservationTaskCompletionPolicy();
 
     constructor(
         taskRepository: ReservationTaskRepository,
-        tableRepository: TableRepository,
+        tableView: TableView,
         reservationRepository: ReservationRepository = new InMemoryReservationRepository()
     ) {
         this.taskRepository = taskRepository;
-        this.tableRepository = tableRepository;
+        this.tableView = tableView;
         this.reservationRepository = reservationRepository;
     }
 
@@ -43,7 +43,7 @@ export default class ReservationTaskService {
             throw new Error("Task not found or already done");
         }
 
-        const tables = await Promise.all(task.tableIds.map(tableId => this.tableRepository.getById(tableId)));
+        const tables = await Promise.all(task.tableIds.map(tableId => this.tableView.findTableById(tableId)));
         let blockedHints = this.completionPolicy.getBlockedHints(task, tables, []);
         if (blockedHints.length === 0 && task.taskType === "PREPARE_COMBINATION") {
             const reservations = await this.reservationRepository.read(task.dueAt);
@@ -63,7 +63,7 @@ export default class ReservationTaskService {
 
     async toTaskDto(task: ReservationTaskEntity, blockedHints?: CompletionBlocker[]): Promise<TaskDto> {
         if (!blockedHints) {
-            const tables = await Promise.all(task.tableIds.map(tableId => this.tableRepository.getById(tableId)));
+            const tables = await Promise.all(task.tableIds.map(tableId => this.tableView.findTableById(tableId)));
             blockedHints = this.completionPolicy.getBlockedHints(task, tables, []);
             if (blockedHints.length === 0 && task.taskType === "PREPARE_COMBINATION") {
                 const reservations = await this.reservationRepository.read(task.dueAt);

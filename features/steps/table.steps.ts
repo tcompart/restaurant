@@ -2,7 +2,8 @@ import {Given, setWorldConstructor, Then, When, World} from "@cucumber/cucumber"
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {InMemoryTableRepository} from "../../src/table/table.repository";
+import {InMemoryEventStore} from "../../src/table/history/event.repository";
+import {TableViewService} from "../../src/table/history/table.view.service";
 import TableService from "../../src/table/table.service";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {ReservationDTO, ReservationImpl} from "../../src/reservation/reservation";
@@ -23,12 +24,13 @@ function blockerMessages(error: Error): string[] {
 dayjs.extend(duration);
 
 class TableWorld extends World {
-    readonly tableRepository = new InMemoryTableRepository();
+    readonly tableEvents = new InMemoryEventStore();
+    readonly tableView = new TableViewService(this.tableEvents);
     readonly reservationRepository = new InMemoryReservationRepository();
     readonly taskRepository = new InMemoryReservationTaskRepository();
-    readonly tableService = new TableService(this.tableRepository, new Default(), this.reservationRepository);
-    readonly reservationTaskService = new ReservationTaskService(this.taskRepository, this.tableRepository, this.reservationRepository);
-    readonly reservationService = new ReservationService(this.reservationRepository, this.tableRepository, new Default(), this.taskRepository);
+    readonly tableService = new TableService(this.tableEvents, this.tableView, this.reservationRepository);
+    readonly reservationTaskService = new ReservationTaskService(this.taskRepository, this.tableView, this.reservationRepository);
+    readonly reservationService = new ReservationService(this.reservationRepository, this.tableView, new Default(), this.taskRepository);
     table?: TableDto;
     saved?: Table;
     error?: Error;
@@ -47,7 +49,7 @@ const setupTaskForTable = async (
     reason: string,
     tableName: string
 ) => {
-    const savedTable = await world.tableService.saveTable(
+    const savedTable = await world.tableService.createTable(
         new TableDto({
             minCapacity: 2,
             maxCapacity: 4,
@@ -85,7 +87,7 @@ Given("a table {string} with minimum capacity {int} and maximum capacity {int} p
 When("the table is saved", async function (this: TableWorld) {
     assert.ok(this.table, "A table must be created first");
     try {
-        await this.tableService.saveTable(this.table);
+        await this.tableService.createTable(this.table);
     } catch (error) {
         if (!(error instanceof Error)) throw error;
         this.error = error;
@@ -121,7 +123,7 @@ Then("the table inventory remains empty", async function (this: TableWorld) {
 });
 
 Given("an active table has a future reservation", async function (this: TableWorld) {
-    const savedTable = await this.tableService.saveTable(
+    const savedTable = await this.tableService.createTable(
         new TableDto({
             minCapacity: 2,
             maxCapacity: 4,
@@ -278,7 +280,7 @@ Then("the preparation task is completed", async function (this: TableWorld) {
 Given("a reservation requires {int} combined tables at {int}:{int}", async function (
     this: TableWorld, tableCount: number, hours: number, minutes: number
 ) {
-    await Promise.all(Array.from({length: tableCount}, (_, index) => this.tableService.saveTable(new TableDto({
+    await Promise.all(Array.from({length: tableCount}, (_, index) => this.tableService.createTable(new TableDto({
         minCapacity: 1,
         maxCapacity: 2,
         name: `Combination table ${index + 1}`,
@@ -310,7 +312,7 @@ Given("the task references {int} tables", function (this: TableWorld, tableCount
 
 Given("one involved table has setup status {string}", async function (this: TableWorld, setupStatus: string) {
     assert.ok(this.taskUnderTest);
-    const table = await this.tableRepository.getById(this.taskUnderTest.tableIds[0]);
+    const table = await this.tableView.findTableById(this.taskUnderTest.tableIds[0]);
     assert.ok(table);
     await this.tableService.updateTable(table.id, {
         name: table.name,
@@ -333,7 +335,7 @@ Given("one involved table is still occupied at task completion time", async func
 
 Given("all involved tables have setup status {string}", async function (this: TableWorld, setupStatus: string) {
     assert.ok(this.taskUnderTest);
-    const tables = await Promise.all(this.taskUnderTest.tableIds.map(id => this.tableRepository.getById(id)));
+    const tables = await Promise.all(this.taskUnderTest.tableIds.map(id => this.tableView.findTableById(id)));
     assert.ok(tables.length > 0);
     for (const table of tables) {
         assert.ok(table);

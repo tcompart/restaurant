@@ -4,6 +4,12 @@ import {Reservation} from "../reservation/reservation";
 
 export type TableSetupStatus = "UNKNOWN" | "SET_UP" | "STORED" | "BROKEN" | "MISSING" | "ORDERED";
 
+const SETUP_STATUSES: ReadonlySet<string> = new Set<TableSetupStatus>(["UNKNOWN", "SET_UP", "STORED", "BROKEN", "MISSING", "ORDERED"]);
+
+export function isTableSetupStatus(value: unknown): value is TableSetupStatus {
+    return typeof value === "string" && SETUP_STATUSES.has(value);
+}
+
 export type TableDtoProps = {
     minCapacity?: number;
     maxCapacity?: number;
@@ -125,31 +131,18 @@ export class TableDto implements Table {
     get setupStatus(): TableSetupStatus {
         return this._setupStatus;
     }
-}
 
-export function createDefaultTable(id?: string): TableDto {
-    return new TableDto({
-        minCapacity: 1,
-        maxCapacity: 8,
-        name: "Standard",
-        communityTable: false,
-        shape: "unspecified",
-        isActive: true,
-        setupStatus: "UNKNOWN",
-        id
-    });
-}
-
-export function toEntity(table: Table): TableEntity {
-    const entity = new TableEntity(
-        table.minCapacity,
-        table.maxCapacity,
-        table.name,
-        table.isCommunityTable,
-        table.shape,
-        table.isActive,
-        table.setupStatus
-    );
-    entity.id = table.id;
-    return entity;
+    /** Keeps the public API representation identical to the former TableEntity. */
+    toJSON() {
+        return {
+            id: this.id,
+            isActive: this.isActive,
+            isCommunityTable: this.isCommunityTable,
+            maxCapacity: this.maxCapacity,
+            minCapacity: this.minCapacity,
+            name: this.name,
+            setupStatus: this.setupStatus,
+            shape: this.shape
+        };
+    }
 }
