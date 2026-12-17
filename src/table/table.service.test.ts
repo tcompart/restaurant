@@ -5,7 +5,7 @@ import {InMemoryEventStore} from "./history/event.repository";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
 import {createTableNameChangedEvent} from "./history/event";
-import {TableConcurrencyError} from "../error/errorHandling";
+import {TableChangeBlockedError, TableConcurrencyError} from "../error/errorHandling";
 
 describe("TableService", () => {
     let eventStore: InMemoryEventStore;
@@ -147,6 +147,20 @@ describe("TableService", () => {
 
             expect(event).toMatchObject({eventType: "TABLE_STATE_CHANGED", payload: {oldState: "STANDARD", newState: "COMMUNITY"}});
             await expect(service.getTableById(table.id)).resolves.toMatchObject({isCommunityTable: true});
+        });
+
+        test.each([
+            ["standard to community", false, true],
+            ["community to standard", true, false]
+        ])("blocks switching from %s while future reservations exist", async (_, from, to) => {
+            const table = await storeTable(eventStore, {communityTable: from});
+            reservations.read.mockResolvedValue([{
+                id: "r1", at: new Date(), email: "a@example.com", name: "A", quantity: 2, tables: [{tableId: table.id}]
+            }]);
+
+            await expect(service.updateTable(table.id, {name: table.name, isActive: true, communityTable: to, reason: "Umbau"}))
+                .rejects.toThrow(TableChangeBlockedError);
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({isCommunityTable: from});
         });
 
         test("writes nothing when nothing changes", async () => {

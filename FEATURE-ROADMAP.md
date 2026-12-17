@@ -59,10 +59,11 @@ Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Da
 - Eine Änderung wird ganz oder gar nicht übernommen – etwa keine Umbenennung, wenn die gleichzeitige Deaktivierung an bestehenden Reservierungen scheitert.
 - Bestehende Tische wurden samt vorhandener Historie übernommen; jeder Tisch hat einen nachvollziehbaren Anfangszustand.
 - Gleichzeitige Änderungen am selben Tisch werden erkannt und mit einem Konflikt (`409`) abgelehnt; die Historie bleibt dadurch widerspruchsfrei. Die Änderung muss erneut versucht werden. Der Versionsstand bleibt intern und wird nicht nach außen gegeben.
+- Der Wechsel zwischen Standard- und Gemeinschaftstisch ist über die API möglich. Wie bei der Deaktivierung wird er in beide Richtungen abgelehnt (`409`), solange künftige Reservierungen für den Tisch bestehen.
 
-**Nächste Schritte:**
+**Später:**
 
-- Wechsel zwischen Standard- und Gemeinschaftstisch über die API anbieten.
+- Der Wechsel vom Standard- zum Gemeinschaftstisch soll geplant werden können und greift dann nach der letzten gültigen Reservierung. Das hängt mit zeitlich geplanten Bestandsänderungen und Stornierungen von Reservierungen zusammen.
 
 **Bewusst nicht vorgesehen:**
 

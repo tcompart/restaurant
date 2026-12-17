@@ -82,7 +82,7 @@ export class ErrorHandling {
             console.error("TooManyReservationError was catched: ", e);
             this._resp.status(409);
             this._resp.send('Too many reservations. Conflict.');
-        } else if (e instanceof TableConcurrencyError) {
+        } else if (e instanceof TableConcurrencyError || e instanceof TableChangeBlockedError) {
             this._resp.status(409);
             this._resp.send(e.message);
         } else {
@@ -99,11 +99,11 @@ export class TableConcurrencyError extends BaseError {
     }
 }
 
-export class TableDeactivationBlockedError extends BaseError {
+export class TableChangeBlockedError extends BaseError {
     constructor(message: string) {
         super(message);
         this.message = message;
-        this.name = "TableDeactivationBlockedError";
+        this.name = "TableChangeBlockedError";
     }
 
     message: string;
