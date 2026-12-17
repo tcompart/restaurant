@@ -33,6 +33,20 @@ Ziel dieser Phase ist es, den Tischreservierungs- und Platzierungsprozess vollst
 
 #### 1.2.3 Tischkombinationen (`TableCombination`) inkl. Vorbereitungsaufgaben beim Zusammenstellen mehrerer Tische.
 
+**Erreicht:**
+
+- Größere Gruppen können über mehrere Tische platziert werden; die Zuordnung wird je Reservierung dauerhaft gespeichert. Eine Reservierung mit mehreren Tischen bildet damit die Kombination für ihren Zeitraum.
+- Bei einer Reservierung mit mehreren Tischen entsteht automatisch eine Aufgabe zum Zusammenstellen (`PREPARE_COMBINATION`) für alle beteiligten Tische.
+- Die Aufgabe kann erst erledigt werden, wenn alle beteiligten Tische aufgebaut (`SET_UP`) und nicht mehr durch eine andere Reservierung belegt sind. Andernfalls wird das Erledigen mit einem verständlichen Hinweis abgelehnt; die Hinweise sind auch in der Aufgabenliste sichtbar.
+- Der physische Aufbau wird je Tisch in der Tisch-Historie festgehalten (siehe 1.2.4). Die Kombination wird bewusst nicht als eigenes Ereignis gespeichert, weil sie sich vollständig aus der Reservierung ergibt.
+
+**Kommt mit dem Raumplan (siehe 1.3 A):**
+
+- Derzeit ist nicht bekannt, wo die Tische im Gastraum stehen. Deshalb können momentan beliebige freie Tische kombiniert werden, auch wenn sie nicht nebeneinanderstehen.
+- Erst mit dem Raumplan erhalten Tische eine Position (und Zone). Darauf aufbauend wird festgelegt, welche Tische benachbart und kombinierbar sind.
+- Die Allokation berücksichtigt dann nur noch Kombinationen aus zusammenhängenden Tischen (z. B. Tisch 3 + 4 + 5) und bevorzugt die kleinste passende Kombination.
+- Falls Kombinationen später unabhängig von einer Reservierung bestehen sollen (z. B. eine Tischgruppe bleibt für mehrere Reservierungen eines Abends aufgebaut), wird die Kombination als eigenes Ereignis erfasst (zusammengestellt/aufgelöst).
+
 #### 1.2.4 Tisch-Historie als Event-Stream
 
 Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Daraus ergibt sich jederzeit der aktuelle Zustand eines Tisches und nachvollziehbar, wer wann was warum geändert hat.
@@ -101,6 +115,7 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 
 - **Gästeansicht:** Auswahl von Präferenzen (z. B. Fensterplatz, ruhiger Bereich, Barrierefreiheit) oder automatische Zuteilung des besten Tisches.
 - **Betreiber-Dashboard:** Drag-and-Drop-Editor zur Konfiguration des Gastraums (Tische, Bar, Außenbereich, Kombinierbarkeits-Regeln benachbarter Tische).
+- **Position als Grundlage für Kombinationen:** Mit dem Raumplan erhalten Tische ihre Position. Erst damit lässt sich festlegen, welche Tische benachbart sind und zusammengestellt werden dürfen (offene Punkte aus 1.2.3).
 
 #### B. Reservierungs-Engine & Allokations-Algorithmus
 
