@@ -10,6 +10,7 @@ interface TableChangeRequest {
     isActive: boolean;
     reason: string;
     tableStatus?: string;
+    communityTable?: boolean;
 }
 
 export class TableController {
@@ -26,8 +27,8 @@ export class TableController {
         return this._service.getAllTables();
     }
 
-    async changeTableStatus({tableId, name, isActive, reason, tableStatus}: TableChangeRequest): Promise<Table> {
-        await this._service.updateTable(tableId, {name, isActive, reason, setupStatus: tableStatus});
+    async changeTableStatus({tableId, name, isActive, reason, tableStatus, communityTable}: TableChangeRequest): Promise<Table> {
+        await this._service.updateTable(tableId, {name, isActive, reason, setupStatus: tableStatus, communityTable});
         return this._service.getTableById(tableId);
     }
 }

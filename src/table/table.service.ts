@@ -11,7 +11,7 @@ import {
 } from "./history/event";
 import {EventStore} from "./history/event.repository";
 import {ReservationRepository} from "../reservation/reservation.repository";
-import {TableDeactivationBlockedError} from "../error/errorHandling";
+import {TableChangeBlockedError} from "../error/errorHandling";
 import {TableView} from "./history/table.view.service";
 
 export type DeactivationPreviewItem = {
@@ -160,7 +160,7 @@ export default class TableService {
     }
 
     async updateTable(tableId: string, command: TableUpdateCommand): Promise<TableHistoryEvent[]> {
-        const table = await this.tableView.getTableById(tableId);
+        const {table, version} = await this.tableView.getVersionedTableById(tableId);
         if (!command.reason || command.reason.trim() === "") {
             throw new Error("Reason is required");
         }
@@ -171,9 +171,12 @@ export default class TableService {
 
         const events = this.decideEvents(table, command);
         if (events.some(event => event.eventType === "TABLE_DEACTIVATED")) {
-            await this.assertDeactivationAllowed(tableId);
+            await this.assertNoAffectedReservations(tableId, "deactivate");
         }
-        return this.eventStore.append(events);
+        if (events.some(event => event.eventType === "TABLE_STATE_CHANGED")) {
+            await this.assertNoAffectedReservations(tableId, "change the state of");
+        }
+        return this.eventStore.append(events, version);
     }
 
     private decideEvents(table: Table, command: TableUpdateCommand): TableHistoryEvent[] {
@@ -183,11 +186,11 @@ export default class TableService {
             .filter((event): event is TableHistoryEvent => event !== undefined);
     }
 
-    private async assertDeactivationAllowed(tableId: string): Promise<void> {
+    private async assertNoAffectedReservations(tableId: string, change: string): Promise<void> {
         const {affectedReservations} = await this.prepareDeactivation(tableId);
         if (affectedReservations.length > 0) {
-            throw new TableDeactivationBlockedError(
-                `Cannot deactivate table ${tableId} because it has ${affectedReservations.length} affected reservations`
+            throw new TableChangeBlockedError(
+                `Cannot ${change} table ${tableId} because it has ${affectedReservations.length} affected reservations`
             );
         }
     }

@@ -82,6 +82,12 @@ export class ErrorHandling {
             console.error("TooManyReservationError was catched: ", e);
             this._resp.status(409);
             this._resp.send('Too many reservations. Conflict.');
+        } else if (e instanceof TableConcurrencyError) {
+            this._resp.status(409);
+            this._resp.send('Table was changed concurrently. Please retry.');
+        } else if (e instanceof TableChangeBlockedError) {
+            this._resp.status(409);
+            this._resp.send('Table change is blocked by future reservations.');
         } else {
             this._resp.status(500);
             this._resp.send('Internal server error.');
@@ -89,11 +95,18 @@ export class ErrorHandling {
     };
 }
 
-export class TableDeactivationBlockedError extends BaseError {
+export class TableConcurrencyError extends BaseError {
+    constructor(tableId: string) {
+        super(`Table ${tableId} was changed concurrently, please retry`);
+        this.name = "TableConcurrencyError";
+    }
+}
+
+export class TableChangeBlockedError extends BaseError {
     constructor(message: string) {
         super(message);
         this.message = message;
-        this.name = "TableDeactivationBlockedError";
+        this.name = "TableChangeBlockedError";
     }
 
     message: string;

@@ -25,6 +25,27 @@ Feature: Managing tables
     When table deactivation is prepared
     Then the affected reservation is shown for rescheduling
 
+  Scenario Outline: Switch a table between standard and community table
+    Given a <from> table without future reservations
+    When the table is switched to a <to> table
+    Then the table is a <to> table
+
+    Examples:
+      | from      | to        |
+      | standard  | community |
+      | community | standard  |
+
+  Scenario Outline: Reject switching a table with a future reservation
+    Given a <from> table with a future reservation
+    When the table is switched to a <to> table
+    Then the switch is rejected because of 1 affected reservation
+    And the table is still a <from> table
+
+    Examples:
+      | from      | to        |
+      | standard  | community |
+      | community | standard  |
+
   Scenario: Clarification task can be completed only after unknown table status is resolved
     Given a unknown table has a clarify_table_status task
     When clarification is completed before status change

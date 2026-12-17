@@ -5,6 +5,7 @@ import {
 } from "./event";
 import {DatabaseEventRepository} from "./event.repository";
 import {randomUUID} from "node:crypto";
+import {TableConcurrencyError} from "../../error/errorHandling";
 
 const prisma = createPrismaClient();
 const repository = new DatabaseEventRepository(prisma);
@@ -142,5 +143,20 @@ describe("DatabaseEventRepository", () => {
             at3.toISOString()
         ]);
     });
-});
 
+    test("lets only one of two concurrent writers on the same version succeed", async () => {
+        const tableId = await createTableForHistory("concurrent");
+        createdTableIds.push(tableId);
+
+        const results = await Promise.allSettled([
+            repository.append([createTableActivatedEvent(tableId, "first", new Date())], 1),
+            repository.append([createTableActivatedEvent(tableId, "second", new Date())], 1)
+        ]);
+
+        expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+        expect(results.find(result => result.status === "rejected")).toMatchObject({
+            reason: expect.any(TableConcurrencyError)
+        });
+        await expect(repository.getEventsById(tableId)).resolves.toHaveLength(2);
+    });
+});

@@ -14,6 +14,7 @@ import {changeSetupStatus, storeTable} from "./table/table.test.fixture";
 import * as services from "./bootstrap/service-injection";
 import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
+import {TableConcurrencyError} from "./error/errorHandling";
 
 function createResponse(): Response {
   return {
@@ -250,6 +251,79 @@ describe('routes', () => {
       expect(res.status).toHaveBeenCalledWith(200);
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
       expect(responseBody.table.setupStatus).toBe('SET_UP');
+    });
+
+    test('switches a table to a community table', async () => {
+      const table = await firstTable();
+      const req = {
+        params: {tableId: table.id},
+        body: {name: table.name, isActive: true, reason: 'Umbau', communityTable: true}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.table.isCommunityTable).toBe(true);
+    });
+
+    test('rejects a community table flag that is not a boolean', async () => {
+      const table = await firstTable();
+      const req = {
+        params: {tableId: table.id},
+        body: {name: table.name, isActive: true, reason: 'Umbau', communityTable: 'yes'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+    });
+
+    test('rejects a table change blocked by future reservations with 409', async () => {
+      const table = await firstTable();
+      jest.spyOn(reservationRepository, 'read').mockResolvedValue([{
+        id: 'r1', at: new Date(), email: 'a@example.com', name: 'A', quantity: 2, tables: [{tableId: table.id}]
+      }]);
+      const req = {
+        params: {tableId: table.id},
+        body: {name: table.name, isActive: false, reason: 'Defekt'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.send).toHaveBeenCalledWith('Table change is blocked by future reservations.');
+    });
+
+    test('does not echo the table id in a conflict response', async () => {
+      const table = await firstTable();
+      jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError('<script>alert(1)</script>'));
+      const req = {
+        params: {tableId: table.id},
+        body: {name: 'Bar', isActive: true, reason: 'Renamed'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.send).toHaveBeenCalledWith('Table was changed concurrently. Please retry.');
+    });
+
+    test('rejects a concurrent table change with 409', async () => {
+      const table = await firstTable();
+      jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError(table.id));
+      const req = {
+        params: {tableId: table.id},
+        body: {name: 'Bar', isActive: true, reason: 'Renamed'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
     });
   });
 

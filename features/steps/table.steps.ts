@@ -13,7 +13,7 @@ import {ReservationTaskEntity, ReservationTaskType} from "../../src/reservationT
 import {Default} from "../../src/configuration/configuration";
 import {InMemoryReservationRepository} from "../../src/reservation/reservation.repository";
 import ReservationTaskService from "../../src/reservationTask/reservation.task.service";
-import {ReservationTaskBlockedError} from "../../src/error/errorHandling";
+import {ReservationTaskBlockedError, TableChangeBlockedError} from "../../src/error/errorHandling";
 
 function blockerMessages(error: Error): string[] {
     return error instanceof ReservationTaskBlockedError
@@ -150,6 +150,59 @@ When("table deactivation is prepared", async function (this: TableWorld) {
 
 Then("the affected reservation is shown for rescheduling", function (this: TableWorld) {
     assert.ok(this.deactivationPreviewCount > 0);
+});
+
+const isCommunity = (kind: string) => kind === "community";
+
+const createTableOfKind = async (world: TableWorld, kind: string) => {
+    world.saved = await world.tableService.createTable(new TableDto({
+        minCapacity: 2,
+        maxCapacity: 4,
+        name: `${kind} table`,
+        communityTable: isCommunity(kind),
+        shape: "square",
+        isActive: true,
+        setupStatus: "SET_UP"
+    }));
+    return world.saved;
+};
+
+Given("a {word} table without future reservations", async function (this: TableWorld, kind: string) {
+    await createTableOfKind(this, kind);
+});
+
+Given("a {word} table with a future reservation", async function (this: TableWorld, kind: string) {
+    const table = await createTableOfKind(this, kind);
+    const futureAt = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
+    await this.reservationRepository.create(
+        new ReservationDTO(futureAt, "future@example.com", "Future Guest", 2, [{tableId: table.id}])
+    );
+});
+
+When("the table is switched to a {word} table", async function (this: TableWorld, kind: string) {
+    assert.ok(this.saved, "A table must be configured first");
+    try {
+        await this.tableService.updateTable(this.saved.id, {
+            name: this.saved.name,
+            isActive: true,
+            communityTable: isCommunity(kind),
+            reason: "Rearranged dining room"
+        });
+    } catch (error) {
+        if (!(error instanceof Error)) throw error;
+        this.error = error;
+    }
+});
+
+Then("the table is (still )a {word} table", async function (this: TableWorld, kind: string) {
+    assert.ok(this.saved, "A table must be configured first");
+    const table = await this.tableService.getTableById(this.saved.id);
+    assert.equal(table.isCommunityTable, isCommunity(kind));
+});
+
+Then("the switch is rejected because of {int} affected reservation(s)", function (this: TableWorld, count: number) {
+    assert.ok(this.error instanceof TableChangeBlockedError, "The switch should have been rejected");
+    assert.match(this.error.message, new RegExp(`because it has ${count} affected reservations`));
 });
 
 Given("an unknown table has a clarification task", async function (this: TableWorld) {

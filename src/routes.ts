@@ -121,18 +121,25 @@ export function getTablesRoute() {
     };
 }
 
+function isValidTableChange(body: Record<string, unknown>): boolean {
+    const {name, isActive, reason, tableStatus, communityTable} = body;
+    return typeof name === "string"
+        && typeof isActive === "boolean"
+        && typeof reason === "string"
+        && (tableStatus === undefined || typeof tableStatus === "string")
+        && (communityTable === undefined || typeof communityTable === "boolean");
+}
+
 export function changeTableStatusRoute() {
     return async (req: Request, res: Response) => {
         const {tableId} = req.params;
-        const {name, isActive, reason, tableStatus} = req.body ?? {};
-        if (typeof tableId !== "string" || typeof name !== "string" || typeof isActive !== "boolean" || typeof reason !== "string") {
+        const body = req.body ?? {};
+        if (typeof tableId !== "string" || !isValidTableChange(body)) {
             return new ErrorHandling(res).onRejected(new BadRequest("Invalid table status update request", "400"));
         }
-        if (tableStatus !== undefined && typeof tableStatus !== "string") {
-            return new ErrorHandling(res).onRejected(new BadRequest("Invalid table status update request", "400"));
-        }
+        const {name, isActive, reason, tableStatus, communityTable} = body;
         try {
-            const table = await getTableController().changeTableStatus({tableId, name, isActive, reason, tableStatus});
+            const table = await getTableController().changeTableStatus({tableId, name, isActive, reason, tableStatus, communityTable});
             res.setHeader('Content-Type', 'application/json;charset=utf-8');
             res.status(200);
             res.send(JSON.stringify({table}));

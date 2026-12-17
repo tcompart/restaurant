@@ -4,6 +4,8 @@ import {ReservationRepository} from "../reservation/reservation.repository";
 import {InMemoryEventStore} from "./history/event.repository";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
+import {createTableNameChangedEvent} from "./history/event";
+import {TableChangeBlockedError, TableConcurrencyError} from "../error/errorHandling";
 
 describe("TableService", () => {
     let eventStore: InMemoryEventStore;
@@ -100,6 +102,19 @@ describe("TableService", () => {
     });
 
     describe("updateTable", () => {
+        test("rejects the change when the table was changed after it was read", async () => {
+            const table = await storeTable(eventStore, {name: "Fenster", setupStatus: "SET_UP"});
+            const append = eventStore.append.bind(eventStore);
+            jest.spyOn(eventStore, "append").mockImplementationOnce(async (events, expectedVersion) => {
+                await append([createTableNameChangedEvent(table.id, "other", new Date(), {oldName: "Fenster", newName: "Bar"}, "concurrent")]);
+                return append(events, expectedVersion);
+            });
+
+            await expect(service.updateTable(table.id, {name: "Tisch 7", isActive: true, reason: "test"}))
+                .rejects.toThrow(TableConcurrencyError);
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({name: "Bar"});
+        });
+
         test("records name and setup status changes and the view reflects them", async () => {
             const table = await storeTable(eventStore, {name: "Fenster", setupStatus: "SET_UP"});
 
@@ -132,6 +147,20 @@ describe("TableService", () => {
 
             expect(event).toMatchObject({eventType: "TABLE_STATE_CHANGED", payload: {oldState: "STANDARD", newState: "COMMUNITY"}});
             await expect(service.getTableById(table.id)).resolves.toMatchObject({isCommunityTable: true});
+        });
+
+        test.each([
+            ["standard to community", false, true],
+            ["community to standard", true, false]
+        ])("blocks switching from %s while future reservations exist", async (_, from, to) => {
+            const table = await storeTable(eventStore, {communityTable: from});
+            reservations.read.mockResolvedValue([{
+                id: "r1", at: new Date(), email: "a@example.com", name: "A", quantity: 2, tables: [{tableId: table.id}]
+            }]);
+
+            await expect(service.updateTable(table.id, {name: table.name, isActive: true, communityTable: to, reason: "Umbau"}))
+                .rejects.toThrow(TableChangeBlockedError);
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({isCommunityTable: from});
         });
 
         test("writes nothing when nothing changes", async () => {

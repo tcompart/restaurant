@@ -4,6 +4,8 @@ import {
     createTableDeactivatedEvent
 } from "./event";
 import {DatabaseEventRepository, InMemoryEventStore} from "./event.repository";
+import {TableConcurrencyError} from "../../error/errorHandling";
+import {Prisma} from "@prisma/client";
 
 const created = (tableId: string, occurredAt = new Date("2030-01-01T09:00:00.000Z")) => createTableCreatedEvent(tableId, "system", occurredAt, {
     name: "Tisch", shape: "square", minCapacity: 1, maxCapacity: 4, communityTable: false, isActive: true, setupStatus: "UNKNOWN"
@@ -49,6 +51,16 @@ describe("EventRepository", () => {
             ])).rejects.toThrow("Table unknown not found");
 
             await expect(store.getEvents()).resolves.toEqual([]);
+        });
+
+        test("rejects a batch when the stream moved past the expected version", async () => {
+            const store = new InMemoryEventStore();
+            await store.appendEvent(created("table-1"));
+            await store.appendEvent(createTableDeactivatedEvent("table-1", "system", new Date(), "concurrent"));
+
+            await expect(store.append([createTableActivatedEvent("table-1", "system", new Date())], 1))
+                .rejects.toThrow(TableConcurrencyError);
+            await expect(store.getEventsById("table-1")).resolves.toHaveLength(2);
         });
 
         test("filters events by inclusive from/to bounds", async () => {
@@ -117,6 +129,27 @@ describe("EventRepository", () => {
             await expect(repository.appendEvent(createTableActivatedEvent("table-1", "system", new Date())))
                 .rejects.toThrow("Table table-1 not found");
             expect(create).not.toHaveBeenCalled();
+        });
+
+        test("rejects a batch when the stream moved past the expected version", async () => {
+            findFirst.mockResolvedValue({version: 2});
+            const repository = new DatabaseEventRepository(prismaStub);
+
+            await expect(repository.append([createTableActivatedEvent("table-1", "system", new Date())], 1))
+                .rejects.toThrow(TableConcurrencyError);
+            expect(create).not.toHaveBeenCalled();
+        });
+
+        test("reports a concurrent writer on the same version as conflict", async () => {
+            findFirst.mockResolvedValue({version: 1});
+            create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError(
+                "Unique constraint failed on the fields: (`tableId`,`version`)",
+                {code: "P2002", clientVersion: "test"}
+            ));
+            const repository = new DatabaseEventRepository(prismaStub);
+
+            await expect(repository.append([createTableActivatedEvent("table-1", "system", new Date())], 1))
+                .rejects.toThrow(TableConcurrencyError);
         });
 
         test("appendEvent computes next version from latest stored event", async () => {
