@@ -2,6 +2,7 @@ import {Prisma, PrismaClient, TableHistory} from "@prisma/client";
 import {isTableState, TableCreatedPayload, TableHistoryEvent, TableState} from "./event";
 import {createPrismaClient} from "../../prisma/client";
 import {isTableSetupStatus, TableSetupStatus} from "../table";
+import {TableConcurrencyError} from "../../error/errorHandling";
 
 export interface EventStore {
     getEventsById(tableId: string, from?: Date, to?: Date): Promise<TableHistoryEvent[]>;
@@ -13,7 +14,7 @@ export interface EventStore {
      * Appends the given events atomically: either all of them are stored or none.
      * A TABLE_CREATED event opens a new stream, every other event requires an existing one.
      */
-    append(events: TableHistoryEvent[]): Promise<TableHistoryEvent[]>;
+    append(events: TableHistoryEvent[], expectedVersion?: number): Promise<TableHistoryEvent[]>;
 
     appendEvent(event: TableHistoryEvent): Promise<TableHistoryEvent>;
 }
@@ -27,6 +28,16 @@ function assertStreamTransition(event: TableHistoryEvent, currentVersion: number
     }
 }
 
+function assertExpectedVersion(tableId: string, currentVersion: number, expectedVersion?: number): void {
+    if (expectedVersion !== undefined && currentVersion !== expectedVersion) {
+        throw new TableConcurrencyError(tableId);
+    }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+    return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+}
+
 function isWithin(event: TableHistoryEvent, from?: Date, to?: Date): boolean {
     const eventTime = new Date(event.occurredAt).getTime();
     return (!from || eventTime >= from.getTime()) && (!to || eventTime <= to.getTime());
@@ -35,10 +46,14 @@ function isWithin(event: TableHistoryEvent, from?: Date, to?: Date): boolean {
 export class InMemoryEventStore implements EventStore {
     private events: TableHistoryEvent[] = [];
 
-    async append(events: TableHistoryEvent[]): Promise<TableHistoryEvent[]> {
+    async append(events: TableHistoryEvent[], expectedVersion?: number): Promise<TableHistoryEvent[]> {
         const versions = new Map<string, number>();
         const staged = events.map(event => {
-            const current = versions.get(event.tableId) ?? this.currentVersion(event.tableId);
+            let current = versions.get(event.tableId);
+            if (current === undefined) {
+                current = this.currentVersion(event.tableId);
+                assertExpectedVersion(event.tableId, current, expectedVersion);
+            }
             assertStreamTransition(event, current);
             const version = event.version ?? current + 1;
             versions.set(event.tableId, version);
@@ -71,7 +86,7 @@ export class InMemoryEventStore implements EventStore {
 export class DatabaseEventRepository implements EventStore {
     constructor(private readonly prisma: PrismaClient = createPrismaClient()) {}
 
-    async append(events: TableHistoryEvent[]): Promise<TableHistoryEvent[]> {
+    async append(events: TableHistoryEvent[], expectedVersion?: number): Promise<TableHistoryEvent[]> {
         if (events.length === 0) {
             return [];
         }
@@ -79,26 +94,33 @@ export class DatabaseEventRepository implements EventStore {
             const versions = new Map<string, number>();
             const saved: TableHistoryEvent[] = [];
             for (const event of events) {
-                const current = versions.get(event.tableId) ?? await this.currentVersion(tx, event.tableId);
+                let current = versions.get(event.tableId);
+                if (current === undefined) {
+                    current = await this.currentVersion(tx, event.tableId);
+                    assertExpectedVersion(event.tableId, current, expectedVersion);
+                }
                 assertStreamTransition(event, current);
                 if (event.eventType === "TABLE_CREATED") {
                     // The identity anchor lets reservations, tasks and history reference the table.
                     await tx.table.upsert({where: {id: event.tableId}, create: {id: event.tableId}, update: {}});
                 }
                 const version = event.version ?? current + 1;
-                // The unique (tableId, version) constraint rejects a concurrent writer on the same version.
-                await tx.tableHistory.create({
-                    data: {
-                        eventType: event.eventType,
-                        payload: event.payload as Prisma.InputJsonValue,
-                        tableId: event.tableId,
-                        version,
-                        createdAt: event.createdAt,
-                        createdBy: event.createdBy,
-                        occurredAt: event.occurredAt,
-                        reason: event.reason
-                    }
-                });
+                try {
+                    await tx.tableHistory.create({
+                        data: {
+                            eventType: event.eventType,
+                            payload: event.payload as Prisma.InputJsonValue,
+                            tableId: event.tableId,
+                            version,
+                            createdAt: event.createdAt,
+                            createdBy: event.createdBy,
+                            occurredAt: event.occurredAt,
+                            reason: event.reason
+                        }
+                    });
+                } catch (error) {
+                    throw isUniqueViolation(error) ? new TableConcurrencyError(event.tableId) : error;
+                }
                 versions.set(event.tableId, version);
                 saved.push({...event, version});
             }

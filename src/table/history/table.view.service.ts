@@ -55,6 +55,8 @@ export interface TableView {
 
     getTableById(tableId: string): Promise<Table>;
 
+    getVersionedTableById(tableId: string): Promise<{ table: Table; version: number }>;
+
     getActiveAndAvailableTables(): Promise<Table[]>;
 }
 
@@ -77,6 +79,14 @@ export class TableViewService implements TableView {
             throw new Error(`Table ${tableId} not found`);
         }
         return table;
+    }
+
+    async getVersionedTableById(tableId: string): Promise<{ table: Table; version: number }> {
+        const events = await this.eventStore.getEventsById(tableId);
+        if (events.length === 0) {
+            throw new Error(`Table ${tableId} not found`);
+        }
+        return {table: replay(events)[0], version: events[events.length - 1].version ?? 0};
     }
 
     async getActiveAndAvailableTables(): Promise<Table[]> {

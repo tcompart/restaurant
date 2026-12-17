@@ -14,6 +14,7 @@ import {changeSetupStatus, storeTable} from "./table/table.test.fixture";
 import * as services from "./bootstrap/service-injection";
 import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
+import {TableConcurrencyError} from "./error/errorHandling";
 
 function createResponse(): Response {
   return {
@@ -250,6 +251,20 @@ describe('routes', () => {
       expect(res.status).toHaveBeenCalledWith(200);
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
       expect(responseBody.table.setupStatus).toBe('SET_UP');
+    });
+
+    test('rejects a concurrent table change with 409', async () => {
+      const table = await firstTable();
+      jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError(table.id));
+      const req = {
+        params: {tableId: table.id},
+        body: {name: 'Bar', isActive: true, reason: 'Renamed'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
     });
   });
 

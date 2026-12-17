@@ -4,6 +4,8 @@ import {ReservationRepository} from "../reservation/reservation.repository";
 import {InMemoryEventStore} from "./history/event.repository";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
+import {createTableNameChangedEvent} from "./history/event";
+import {TableConcurrencyError} from "../error/errorHandling";
 
 describe("TableService", () => {
     let eventStore: InMemoryEventStore;
@@ -100,6 +102,19 @@ describe("TableService", () => {
     });
 
     describe("updateTable", () => {
+        test("rejects the change when the table was changed after it was read", async () => {
+            const table = await storeTable(eventStore, {name: "Fenster", setupStatus: "SET_UP"});
+            const append = eventStore.append.bind(eventStore);
+            jest.spyOn(eventStore, "append").mockImplementationOnce(async (events, expectedVersion) => {
+                await append([createTableNameChangedEvent(table.id, "other", new Date(), {oldName: "Fenster", newName: "Bar"}, "concurrent")]);
+                return append(events, expectedVersion);
+            });
+
+            await expect(service.updateTable(table.id, {name: "Tisch 7", isActive: true, reason: "test"}))
+                .rejects.toThrow(TableConcurrencyError);
+            await expect(service.getTableById(table.id)).resolves.toMatchObject({name: "Bar"});
+        });
+
         test("records name and setup status changes and the view reflects them", async () => {
             const table = await storeTable(eventStore, {name: "Fenster", setupStatus: "SET_UP"});
 

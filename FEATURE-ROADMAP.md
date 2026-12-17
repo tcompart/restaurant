@@ -58,10 +58,10 @@ Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Da
 - Die Historie ist die einzige Quelle für den Tischzustand; Reservierungen und Aufgaben lesen daraus.
 - Eine Änderung wird ganz oder gar nicht übernommen – etwa keine Umbenennung, wenn die gleichzeitige Deaktivierung an bestehenden Reservierungen scheitert.
 - Bestehende Tische wurden samt vorhandener Historie übernommen; jeder Tisch hat einen nachvollziehbaren Anfangszustand.
+- Gleichzeitige Änderungen am selben Tisch werden erkannt und mit einem Konflikt (`409`) abgelehnt; die Historie bleibt dadurch widerspruchsfrei. Die Änderung muss erneut versucht werden. Der Versionsstand bleibt intern und wird nicht nach außen gegeben.
 
 **Nächste Schritte:**
 
-- Gleichzeitige Änderungen am selben Tisch erkennen und mit einem verständlichen Konflikt (`409`) ablehnen.
 - Wechsel zwischen Standard- und Gemeinschaftstisch über die API anbieten.
 
 **Bewusst nicht vorgesehen:**

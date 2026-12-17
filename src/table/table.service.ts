@@ -160,7 +160,7 @@ export default class TableService {
     }
 
     async updateTable(tableId: string, command: TableUpdateCommand): Promise<TableHistoryEvent[]> {
-        const table = await this.tableView.getTableById(tableId);
+        const {table, version} = await this.tableView.getVersionedTableById(tableId);
         if (!command.reason || command.reason.trim() === "") {
             throw new Error("Reason is required");
         }
@@ -173,7 +173,7 @@ export default class TableService {
         if (events.some(event => event.eventType === "TABLE_DEACTIVATED")) {
             await this.assertDeactivationAllowed(tableId);
         }
-        return this.eventStore.append(events);
+        return this.eventStore.append(events, version);
     }
 
     private decideEvents(table: Table, command: TableUpdateCommand): TableHistoryEvent[] {
