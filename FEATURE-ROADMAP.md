@@ -63,7 +63,10 @@ Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Da
 
 - Gleichzeitige Änderungen am selben Tisch erkennen und mit einem verständlichen Konflikt (`409`) ablehnen.
 - Wechsel zwischen Standard- und Gemeinschaftstisch über die API anbieten.
-- Form und Kapazitäten änderbar machen.
+
+**Bewusst nicht vorgesehen:**
+
+- Form und Kapazitäten eines Tisches werden beim Anlegen festgelegt und sind danach unveränderlich; Änderungsversuche werden ignoriert. Ein Tisch wird nicht umgebaut, und Stühle werden nicht weggenommen, nur weil es technisch möglich wäre. Wird ein anderer Tisch benötigt, wird der bisherige deaktiviert und ein neuer angelegt.
 
 **Kombinationen und Auflösung:**
 
@@ -102,7 +105,7 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 - **`TableController`:** API-Anfragen für die Tischverwaltung entgegennehmen, Eingaben prüfen und Ergebnisse oder Fehler zurückgeben.
 - **`TableService`:** Regeln für das Anlegen, Ändern und Deaktivieren von Tischen sowie die Behandlung betroffener Reservierungen koordinieren.
 - **Tisch-Historie:** Tischbestand und Status als Ereignisse dauerhaft speichern; der aktuelle Zustand wird daraus abgeleitet (siehe 1.2.4).
-- **Identität und Bestand:** Jeder physische Tisch erhält beim Anlegen eine dauerhafte interne ID sowie eine unabhängig änderbare sichtbare Bezeichnung. Kapazitäten, Form und gegebenenfalls Gemeinschaftsnutzung sind je Tisch konfigurierbar. IDs werden nicht wiederverwendet; historische Zuordnungen bleiben erhalten.
+- **Identität und Bestand:** Jeder physische Tisch erhält beim Anlegen eine dauerhafte interne ID sowie eine unabhängig änderbare sichtbare Bezeichnung. Kapazitäten, Form und gegebenenfalls Gemeinschaftsnutzung werden je Tisch beim Anlegen konfiguriert; Kapazitäten und Form sind danach unveränderlich (siehe 1.2.4). IDs werden nicht wiederverwendet; historische Zuordnungen bleiben erhalten.
 - **Reservierungen:** Tischzuordnungen dauerhaft speichern und die Belegung für Zeiträume nachvollziehbar machen. Für bestehende Reservierungen ohne feste Zuordnung ist ein Übergangskonzept erforderlich.
 - **Buchbarkeit und Aufbau:** Buchbarkeit und physischer Aufbauzustand getrennt verwalten. Die Service-Übersicht zeigt die Zustände und anstehende Aufgaben wie Aufstellen oder Wegräumen; das Personal kann Aufgaben als erledigt markieren.
 - **Deaktivierung:** Vor einer Änderung betroffene zukünftige Reservierungen und mögliche Ersatztische anzeigen. Umplanung oder Absage erfolgt bewusst; automatische Absagen sind zunächst nicht vorgesehen. Inaktive Tische bleiben für historische Zuordnungen erhalten.
