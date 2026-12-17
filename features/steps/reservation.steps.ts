@@ -8,7 +8,9 @@ import {BadRequest, TooManyReservationError} from "../../src/error/errorHandling
 import {TimeOfDay} from "../../src/time/timeOfDay";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {PrismaClient} from "@prisma/client";
-import {DatabaseTableRepository, InMemoryTableRepository} from "../../src/table/table.repository";
+import {DatabaseEventRepository, InMemoryEventStore} from "../../src/table/history/event.repository";
+import {TableViewService} from "../../src/table/history/table.view.service";
+import {deleteAllTables, saveTable, storeTables} from "../../src/table/table.test.fixture";
 import {createPrismaClient} from "../../src/prisma/client";
 import {
     DatabaseReservationRepository,
@@ -27,7 +29,7 @@ interface ReservationScenario {
     concurrentAccepted?: number;
     db?: {
         repository: DatabaseReservationRepository;
-        tableRepository: DatabaseTableRepository;
+        tableEvents: DatabaseEventRepository;
         controller: ReservationController;
         prisma: PrismaClient;
         acceptedReservationIds: string[];
@@ -53,9 +55,9 @@ function reservation(quantity: number, hours: number, minutes: number): Reservat
 
 async function configure(world: World, tables: Table[]): Promise<void> {
     const repository = new InMemoryReservationRepository();
-    const tableRepository = new InMemoryTableRepository();
-    await Promise.all(tables.map(table => tableRepository.upsert(table)));
-    const controller = new ReservationController(repository, tableRepository, {
+    const tableEvents = new InMemoryEventStore();
+    await storeTables(tableEvents, ...tables);
+    const controller = new ReservationController(repository, new TableViewService(tableEvents), {
         tables,
         opens: new TimeOfDay(8),
         lastSeating: new TimeOfDay(20, 30),
@@ -190,15 +192,15 @@ Then("the calendar does not contain the time {int}:{int}", function (this: World
 Given("an empty reservation database", async function (this: World) {
     const prisma = createPrismaClient();
     const repository = new DatabaseReservationRepository(prisma);
-    const tableRepository = new DatabaseTableRepository(prisma);
-    const controller = new ReservationController(repository, tableRepository);
+    const tableEvents = new DatabaseEventRepository(prisma);
+    const controller = new ReservationController(repository, new TableViewService(tableEvents));
 
     await repository.deleteAll();
-    await tableRepository.deleteAll();
+    await deleteAllTables(prisma);
 
     scenarios.set(this, {
         repository: new InMemoryReservationRepository(),
-        controller: new ReservationController(new InMemoryReservationRepository(), new InMemoryTableRepository(), {
+        controller: new ReservationController(new InMemoryReservationRepository(), new TableViewService(new InMemoryEventStore()), {
             tables: [],
             opens: new TimeOfDay(8),
             lastSeating: new TimeOfDay(20, 30),
@@ -207,7 +209,7 @@ Given("an empty reservation database", async function (this: World) {
         accepted: false,
         db: {
             repository,
-            tableRepository,
+            tableEvents,
             controller,
             prisma,
             acceptedReservationIds: [],
@@ -225,13 +227,13 @@ After(async function (this: World) {
 Given("the database contains a regular table for {int} people", async function (this: World, capacity: number) {
     const scenario = state(this);
     assert.ok(scenario.db, "Database scenario state must be initialized first");
-    await scenario.db.tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: capacity, name: "DB Regular", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
+    await saveTable(scenario.db.tableEvents, new TableDto({minCapacity: 1, maxCapacity: capacity, name: "DB Regular", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
 });
 
 Given("the database contains a communal table for {int} people", async function (this: World, capacity: number) {
     const scenario = state(this);
     assert.ok(scenario.db, "Database scenario state must be initialized first");
-    await scenario.db.tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: capacity, name: "DB Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));
+    await saveTable(scenario.db.tableEvents, new TableDto({minCapacity: 1, maxCapacity: capacity, name: "DB Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));
 });
 
 When(/^a reservation named "([^"]+)" for (\d+) guests? at (\d+):(\d+) is requested through the database$/,

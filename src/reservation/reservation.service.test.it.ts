@@ -1,7 +1,9 @@
 
 import {ReservationController} from "./reservation.ctlr";
 import {TooManyReservationError} from "../error/errorHandling";
-import {DatabaseTableRepository} from "../table/table.repository";
+import {DatabaseEventRepository} from "../table/history/event.repository";
+import {TableViewService} from "../table/history/table.view.service";
+import {deleteAllTables, saveTable} from "../table/table.test.fixture";
 import {TableDto} from "../table/table";
 import {createPrismaClient} from "../prisma/client";
 import {Prisma} from "@prisma/client";
@@ -19,12 +21,13 @@ describe('reservation', () => {
 
         const prisma = createPrismaClient();
         const repository = new DatabaseReservationRepository(prisma);
-        const tableRepository = new DatabaseTableRepository(prisma);
+        const tableEvents = new DatabaseEventRepository(prisma);
+        const tableView = new TableViewService(tableEvents);
 
         beforeEach(async () => {
             await repository.deleteAll();
-            await tableRepository.deleteAll();
-            await tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
+            await deleteAllTables(prisma);
+            await saveTable(tableEvents, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
         })
 
         afterAll(async () => {
@@ -80,7 +83,7 @@ describe('reservation', () => {
        });
 
        test('accepts a future reservation and detects the occupied table', async () => {
-           const controller = new ReservationController(repository, tableRepository);
+           const controller = new ReservationController(repository, tableView);
            const at = new Date();
            at.setDate(at.getDate() + 2);
            at.setHours(12, 0, 0, 0);
@@ -93,8 +96,8 @@ describe('reservation', () => {
        });
 
        test('persists the table assignment and blocks a regular table for overlapping reservations', async () => {
-           const controller = new ReservationController(repository, tableRepository);
-           const [table] = await tableRepository.getAll();
+           const controller = new ReservationController(repository, tableView);
+           const [table] = await tableView.getAllTables();
            const at = new Date(2030, 0, 15, 12, 0);
            const overlap = new Date(2030, 0, 15, 12, 30);
 
@@ -114,11 +117,11 @@ describe('reservation', () => {
        });
 
        test('persists overlapping reservations on a communal table until its capacity is full', async () => {
-           await tableRepository.deleteAll();
-           const table = await tableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));
+           await deleteAllTables(prisma);
+           const table = await saveTable(tableEvents, new TableDto({minCapacity: 1, maxCapacity: 4, name: "Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));
 
            // table exists and is available for the first reservation
-           const controller = new ReservationController(repository, tableRepository);
+           const controller = new ReservationController(repository, tableView);
 
            const firstAt = new Date(2030, 0, 15, 12, 0);
            const first = await controller.post(new ReservationDTO(firstAt.toISOString(), 'first@example.com', 'First', 2));
@@ -152,7 +155,7 @@ describe('reservation', () => {
 
            const from = new Date(2025, 2, 30, 12, 0);
            const to = new Date(2025, 2, 31, 14, 30);
-           const slots = await new ReservationController(repository, tableRepository)
+           const slots = await new ReservationController(repository, tableView)
                .checkAvailabilityFromTo(from.toISOString(), to.toISOString(), 1);
 
            expect(slots).not.toContainEqual(from);

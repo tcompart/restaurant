@@ -1,4 +1,5 @@
 import * as crypto from "node:crypto";
+import {CompletionBlocker} from "./reservation.task.completion.policy";
 
 export type ReservationTaskType = "PREPARE_TABLE" | "CLARIFY_TABLE_STATUS" | "PREPARE_COMBINATION";
 export type ReservationTaskStatus = "OPEN" | "DONE";
@@ -26,6 +27,21 @@ export type ReservationTaskEntity = {
     createdAt: Date;
     version: number;
 };
+
+export type TaskDto = {
+    id: string;
+    reservationId: string;
+    tableIds: string[];
+    taskType: ReservationTaskType;
+    status: ReservationTaskStatus;
+    reason: string;
+    dueAt: string;
+    note?: string;
+    createdBy: string;
+    createdAt: string;
+    version: number;
+    blockedHints?: CompletionBlocker[];
+}
 
 export function newReservationTaskEntity(input: CreateReservationTaskInput): ReservationTaskEntity {
     return {

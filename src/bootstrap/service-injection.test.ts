@@ -1,4 +1,4 @@
-import {getReservationRepository} from "./service-injection";
+import {closeDatabaseConnections, getReservationRepository, getTableEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
@@ -27,19 +27,49 @@ describe('service-injection', () => {
     }
   });
 
-  test('uses the database repository in PROD', async () => {
-    const previousEnv = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'PROD';
-    try {
-      const repository = getReservationRepository();
-      expect(repository).toBeInstanceOf(DatabaseReservationRepository);
-      if (repository instanceof DatabaseReservationRepository) {
-        await repository.disconnect();
-      }
-    } finally {
-      if (previousEnv === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = previousEnv;
+  async function withEnv(env: {NODE_ENV?: string; DATABASE_URL?: string}, run: () => Promise<void>) {
+    const previous = {NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL};
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
     }
+    try {
+      await run();
+    } finally {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  }
+
+  test.each(['PROD', 'prod'])('uses the database repository when NODE_ENV is %s', async nodeEnv => {
+    await withEnv({NODE_ENV: nodeEnv, DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
+      try {
+        expect(getReservationRepository()).toBeInstanceOf(DatabaseReservationRepository);
+      } finally {
+        await closeDatabaseConnections();
+      }
+    });
+  });
+
+  test('shares one database connection pool per process in PROD', async () => {
+    await withEnv({NODE_ENV: 'PROD', DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
+      try {
+        expect(getReservationRepository()).toBe(getReservationRepository());
+        expect(getTableEventStore()).toBe(getTableEventStore());
+      } finally {
+        await closeDatabaseConnections();
+      }
+      expect(getTableEventStore()).toBeDefined();
+      await closeDatabaseConnections();
+    });
+  });
+
+  test('refuses to start in PROD without DATABASE_URL', async () => {
+    await withEnv({NODE_ENV: 'PROD', DATABASE_URL: undefined}, async () => {
+      expect(() => getReservationRepository()).toThrow('DATABASE_URL must be set when NODE_ENV is PROD');
+    });
   });
 
   test('can create and store reservations', () => {

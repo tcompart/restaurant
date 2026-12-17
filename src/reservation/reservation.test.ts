@@ -2,11 +2,13 @@
 import {ReservationController} from "./reservation.ctlr";
 import {Configuration} from "../configuration/configuration";
 
-import {createDefaultTable} from "../table/table";
+import {TableDto} from "../table/table";
 import {BadRequest} from "../error/errorHandling";
 import {TimeOfDay} from "../time/timeOfDay";
 import dayjs from "dayjs";
-import {InMemoryTableRepository} from "../table/table.repository";
+import {InMemoryEventStore} from "../table/history/event.repository";
+import {TableView, TableViewService} from "../table/history/table.view.service";
+import {createDefaultTable, storeTables} from "../table/table.test.fixture";
 import {InMemoryReservationRepository} from "./reservation.repository";
 import {ReservationDTO, ReservationImpl} from "./reservation";
 
@@ -17,14 +19,13 @@ const someName = 'My Name';
 describe('reservation', () => {
 
     let database: InMemoryReservationRepository;
-    let defaultTables: InMemoryTableRepository;
+    let defaultTables: TableView;
 
     beforeEach(async () => {
         database = new InMemoryReservationRepository();
-        defaultTables = new InMemoryTableRepository();
-        if (((await defaultTables.getAll()).length) === 0) {
-            await defaultTables.upsert(createDefaultTable("1"));
-        }
+        const eventStore = new InMemoryEventStore();
+        await storeTables(eventStore, createDefaultTable("1"));
+        defaultTables = new TableViewService(eventStore);
     });
 
     const defaultConfiguration: Configuration = {
@@ -182,10 +183,9 @@ describe('reservation', () => {
     });
 
     it(' is should allow two reservations with around  10 guest on two different days', async () => {
-        defaultTables.getById("1").then(table => {
-            if (table) table.maxCapacity = 10;
-        });
-        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
+        const eventStore = new InMemoryEventStore();
+        await storeTables(eventStore, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Standard", id: "1"}));
+        const reservationController = new ReservationController(database, new TableViewService(eventStore), defaultConfiguration);
 
         await reservationController.post(new ReservationDTO("2023-11-11 10:00", "juliad@example.net", "Julia Domna", 8));
         await reservationController.post(new ReservationDTO("2023-11-12 19:00", "juliad@example.net", "Julia Domna", 9));
@@ -219,8 +219,7 @@ describe('reservation', () => {
 
     it('rejects a reservation when no tables are available', async () => {
         const configurationWithNoTables = {...defaultConfiguration, tables: []}
-        await defaultTables.deleteAll();
-        const controller = new ReservationController(database, defaultTables, configurationWithNoTables);
+        const controller = new ReservationController(database, new TableViewService(new InMemoryEventStore()), configurationWithNoTables);
         await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5)))
             .rejects.toMatchObject({
                 message: "Maître De Salle does not accept reservation",

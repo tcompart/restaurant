@@ -1,4 +1,5 @@
 import {Response} from 'express';
+import {CompletionBlocker} from "../reservationTask/reservation.task.completion.policy";
 
 class BaseError extends Error {
     constructor(message: string) {
@@ -54,6 +55,17 @@ export class TableNotAvailableError extends BaseError {
     name: string;
 }
 
+export class ReservationTaskBlockedError extends Error {
+    readonly blockedHints: CompletionBlocker[];
+
+    constructor(blockedHints: CompletionBlocker[]) {
+        super("Task cannot be completed due to blockers");
+        this.name = "ReservationTaskBlockedError";
+        this.blockedHints = blockedHints;
+    }
+}
+
+
 export class ErrorHandling {
     private readonly _resp: Response;
 
@@ -75,4 +87,15 @@ export class ErrorHandling {
             this._resp.send('Internal server error.');
         }
     };
+}
+
+export class TableDeactivationBlockedError extends BaseError {
+    constructor(message: string) {
+        super(message);
+        this.message = message;
+        this.name = "TableDeactivationBlockedError";
+    }
+
+    message: string;
+    name: string;
 }

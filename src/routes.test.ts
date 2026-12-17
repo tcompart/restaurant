@@ -1,16 +1,17 @@
 import {Request, Response} from 'express';
 import {
   changeTableStatusRoute,
-  completeTableTaskRoute,
+  completeReservationTaskRoute,
   createAvailabilityRoute,
   createCalendarRoute,
   createReservationRoute,
+  getReservationTasksRoute,
   getTablesRoute,
-  getTableTasksRoute
 } from "./routes";
-import {InMemoryTableRepository} from "./table/table.repository";
+import {InMemoryEventStore} from "./table/history/event.repository";
+import {TableViewService} from "./table/history/table.view.service";
+import {changeSetupStatus, storeTable} from "./table/table.test.fixture";
 import * as services from "./bootstrap/service-injection";
-import {TableDto} from "./table/table";
 import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
 
@@ -29,15 +30,18 @@ function createQueryRequest(query: Request['query']): Request {
 describe('routes', () => {
   let taskRepository: InMemoryReservationTaskRepository;
   let reservationRepository: InMemoryReservationRepository;
+  let tableEvents: InMemoryEventStore;
 
-  beforeEach(() => {
+  const firstTable = async () => (await new TableViewService(tableEvents).getAllTables())[0];
+
+  beforeEach(async () => {
     reservationRepository = new InMemoryReservationRepository();
     jest.spyOn(services, 'getReservationRepository').mockReturnValue(reservationRepository);
-    const inMemoryTableRepository = new InMemoryTableRepository();
-    jest.spyOn(services, 'getTableRepository').mockReturnValue(inMemoryTableRepository);
+    tableEvents = new InMemoryEventStore();
+    jest.spyOn(services, 'getTableEventStore').mockReturnValue(tableEvents);
     taskRepository = new InMemoryReservationTaskRepository();
     jest.spyOn(services, 'getReservationTaskRepository').mockReturnValue(taskRepository);
-    inMemoryTableRepository.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: 'Test Table', communityTable: false, shape: 'square', isActive: true, setupStatus: 'SET_UP'}));
+    await storeTable(tableEvents, {minCapacity: 1, maxCapacity: 10, name: 'Test Table', communityTable: false, shape: 'square', isActive: true, setupStatus: 'SET_UP'});
   });
 
   afterEach(() => {
@@ -234,7 +238,7 @@ describe('routes', () => {
     });
 
     test('updates table status', async () => {
-      const [table] = await services.getTableRepository().getAll();
+      const table = await firstTable();
       const req = {
         params: {tableId: table.id},
         body: {name: table.name, isActive: true, reason: 'Prepared', tableStatus: 'SET_UP'}
@@ -247,9 +251,11 @@ describe('routes', () => {
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
       expect(responseBody.table.setupStatus).toBe('SET_UP');
     });
+  });
 
+  describe('reservation task routes', () => {
     test('lists tasks in range and status', async () => {
-      const [table] = await services.getTableRepository().getAll();
+      const table = await firstTable();
       await taskRepository.create({
         reservationId: 'reservation-1',
         tableIds: [table.id],
@@ -261,7 +267,7 @@ describe('routes', () => {
       const req = createQueryRequest({status: 'OPEN', from: '2030-01-15T11:00:00.000Z', to: '2030-01-15T13:00:00.000Z'});
       const res = createResponse();
 
-      await getTableTasksRoute()(req, res);
+      await getReservationTasksRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
@@ -270,7 +276,7 @@ describe('routes', () => {
     });
 
     test('completes task', async () => {
-      const [table] = await services.getTableRepository().getAll();
+      const table = await firstTable();
       const task = await taskRepository.create({
         reservationId: 'reservation-2',
         tableIds: [table.id],
@@ -282,11 +288,39 @@ describe('routes', () => {
       const req = {params: {taskId: task.id}} as unknown as Request;
       const res = createResponse();
 
-      await completeTableTaskRoute()(req, res);
+      await completeReservationTaskRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
       const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
       expect(responseBody.task.status).toBe('DONE');
+    });
+
+    test('returns blockedHints when task completion is blocked', async () => {
+      const table = await firstTable();
+      const task = await taskRepository.create({
+        reservationId: 'reservation-3',
+        tableIds: [table.id],
+        taskType: 'PREPARE_TABLE',
+        reason: 'Prepare table',
+        dueAt: new Date('2030-01-15T12:00:00.000Z'),
+        createdBy: 'system'
+      });
+
+      await changeSetupStatus(tableEvents, table, 'STORED');
+
+      const req = {params: {taskId: task.id}} as unknown as Request;
+      const res = createResponse();
+
+      await completeReservationTaskRoute()(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      expect(responseBody.blockedHints).toEqual([
+        expect.objectContaining({
+          code: 'TABLE_NOT_SET_UP',
+          tableIds: [table.id]
+        })
+      ]);
     });
   });
 });

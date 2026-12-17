@@ -1,32 +1,42 @@
 import {Request, Response} from 'express';
 import {ReservationController} from "./reservation/reservation.ctlr";
 import {TableController} from "./table/table.ctrl";
+import {ReservationTaskController} from "./reservationTask/reservation.task.ctrl";
 import {ReservationTaskStatus} from "./reservationTask/reservationTask";
 import {Default} from "./configuration/configuration";
 import {
     getReservationRepository,
     getReservationTaskRepository,
-    getTableRepository
+    getTableEventStore
 } from "./bootstrap/service-injection";
-import {BadRequest, ErrorHandling} from "./error/errorHandling";
+import {BadRequest, ErrorHandling, ReservationTaskBlockedError} from "./error/errorHandling";
+import ReservationTaskService from "./reservationTask/reservation.task.service";
+import {TableViewService} from "./table/history/table.view.service";
 
 
 export const configuration = new Default();
 
 export function getReservationController(
     reservationRepo = getReservationRepository(),
-    tableRepo = getTableRepository(),
+    tableEvents = getTableEventStore(),
     taskRepo = getReservationTaskRepository()
 ) {
-    return new ReservationController(reservationRepo, tableRepo, configuration, taskRepo);
+    return new ReservationController(reservationRepo, new TableViewService(tableEvents), configuration, taskRepo);
 }
 
 export function getTableController(
-    tableRepo = getTableRepository(),
-    reservationRepo = getReservationRepository(),
-    taskRepo = getReservationTaskRepository()
+    tableEvents = getTableEventStore(),
+    reservationRepo = getReservationRepository()
 ) {
-    return new TableController(tableRepo, reservationRepo, configuration, taskRepo);
+    return new TableController(tableEvents, reservationRepo);
+}
+
+export function getReservationTaskController(
+    taskRepo = getReservationTaskRepository(),
+    tableEvents = getTableEventStore(),
+    reservationRepo = getReservationRepository()
+) {
+    return new ReservationTaskController(new ReservationTaskService(taskRepo, new TableViewService(tableEvents), reservationRepo));
 }
 
 export function createReservationRoute() {
@@ -132,7 +142,7 @@ export function changeTableStatusRoute() {
     };
 }
 
-function parseTableTaskFilter(query: Request['query']): { status?: ReservationTaskStatus; from?: string; to?: string } {
+function parseReservationTaskFilter(query: Request['query']): { status?: ReservationTaskStatus; from?: string; to?: string } {
     const {status, from, to} = query;
     if (status !== undefined && status !== "OPEN" && status !== "DONE") {
         throw new BadRequest("Invalid task status", "400");
@@ -147,10 +157,10 @@ function parseTableTaskFilter(query: Request['query']): { status?: ReservationTa
     };
 }
 
-export function getTableTasksRoute() {
+export function getReservationTasksRoute() {
     return async (req: Request, res: Response) => {
         try {
-            const tasks = await getTableController().listTasks(parseTableTaskFilter(req.query));
+            const tasks = await getReservationTaskController().listTasks(parseReservationTaskFilter(req.query));
             res.setHeader('Content-Type', 'application/json;charset=utf-8');
             res.status(200);
             res.send(JSON.stringify({tasks}));
@@ -160,20 +170,24 @@ export function getTableTasksRoute() {
     };
 }
 
-export function completeTableTaskRoute() {
+export function completeReservationTaskRoute() {
     return async (req: Request, res: Response) => {
         const {taskId} = req.params;
         if (typeof taskId !== "string" || taskId.trim() === "") {
             return new ErrorHandling(res).onRejected(new BadRequest("Invalid task id", "400"));
         }
         try {
-            const task = await getTableController().completeTask(taskId);
+            const task = await getReservationTaskController().completeTask(taskId);
             res.setHeader('Content-Type', 'application/json;charset=utf-8');
             res.status(200);
             res.send(JSON.stringify({task}));
         } catch (error) {
+            if (error instanceof ReservationTaskBlockedError) {
+                res.setHeader('Content-Type', 'application/json;charset=utf-8');
+                res.status(409);
+                return res.send(JSON.stringify({blockedHints: error.blockedHints}));
+            }
             return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
         }
     };
 }
-

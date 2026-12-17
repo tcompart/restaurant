@@ -1,5 +1,7 @@
 import ReservationService from "./reservation.service";
-import {InMemoryTableRepository} from "../table/table.repository";
+import {InMemoryEventStore} from "../table/history/event.repository";
+import {TableViewService} from "../table/history/table.view.service";
+import {storeTables} from "../table/table.test.fixture";
 import {TableDto} from "../table/table";
 import dayjs from "dayjs";
 import {InMemoryReservationTaskRepository} from "../reservationTask/reservation.task.repository";
@@ -20,9 +22,9 @@ describe('ReservationService', () => {
     describe('validateReservation', () => {
 
         const reservationDatabase = new InMemoryReservationRepository();
-        const tableDatabase = new InMemoryTableRepository();
+        const tableDatabase = new InMemoryEventStore();
         const taskRepository = new InMemoryReservationTaskRepository();
-        const reservationService = new ReservationService(reservationDatabase, tableDatabase, {} as Configuration, taskRepository);
+        const reservationService = new ReservationService(reservationDatabase, new TableViewService(tableDatabase), {} as Configuration, taskRepository);
 
 
         it.each([
@@ -42,19 +44,26 @@ describe('ReservationService', () => {
 
 
     describe('reserve', () => {
-        const reservationDatabase = new InMemoryReservationRepository();
-        const tableDatabase = new InMemoryTableRepository();
-        const taskRepository = new InMemoryReservationTaskRepository();
-        const reservationService = new ReservationService(
-            reservationDatabase,
-            tableDatabase,
-            {
-                opens: new TimeOfDay(17, 30),
-                lastSeating: new TimeOfDay(20, 30),
-                seatingDuration: dayjs.duration({minutes: 100}),
-            } as Configuration,
-            taskRepository
-        );
+        let reservationDatabase: InMemoryReservationRepository;
+        let tableDatabase: InMemoryEventStore;
+        let taskRepository: InMemoryReservationTaskRepository;
+        let reservationService: ReservationService;
+
+        beforeEach(() => {
+            reservationDatabase = new InMemoryReservationRepository();
+            tableDatabase = new InMemoryEventStore();
+            taskRepository = new InMemoryReservationTaskRepository();
+            reservationService = new ReservationService(
+                reservationDatabase,
+                new TableViewService(tableDatabase),
+                {
+                    opens: new TimeOfDay(17, 30),
+                    lastSeating: new TimeOfDay(20, 30),
+                    seatingDuration: dayjs.duration({minutes: 100}),
+                } as Configuration,
+                taskRepository
+            );
+        });
 
         it('should throw BadRequest when no tables are available', async () => {
             const reservationDTO = new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5);
@@ -63,15 +72,15 @@ describe('ReservationService', () => {
         });
 
         it('should throw TooManyReservationError when too many reservations are made', async () => {
-            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "1"}));
+            await storeTables(tableDatabase, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "1"}));
             await reservationDatabase.create(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5, [{tableId: "1"}]));
             const reservation = new ReservationImpl('2023-03-11 19:00', someEmail, someName, 5);
             await expect(reservationService.applyReservation(reservation)).rejects.toThrow(TooManyReservationError);
         });
 
         it('should persist only the selected table assignment for a reservation', async () => {
-            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 2, name: "Small", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "small"}));
-            await tableDatabase.upsert(new TableDto({minCapacity: 1, maxCapacity: 4, name: "Large", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "large"}));
+            await storeTables(tableDatabase, new TableDto({minCapacity: 1, maxCapacity: 2, name: "Small", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "small"}));
+            await storeTables(tableDatabase, new TableDto({minCapacity: 1, maxCapacity: 4, name: "Large", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "large"}));
 
             const reservation = new ReservationImpl('2023-03-12 19:00', 'single-table@test.com', someName, 2);
             await reservationService.applyReservation(reservation);
@@ -84,8 +93,7 @@ describe('ReservationService', () => {
         });
 
         it('should create system tasks for stored and unknown tables', async () => {
-            await tableDatabase.deleteAll();
-            await tableDatabase.upsert(new TableDto({
+            await storeTables(tableDatabase, new TableDto({
                 minCapacity: 1,
                 maxCapacity: 2,
                 name: "Stored",
@@ -95,7 +103,7 @@ describe('ReservationService', () => {
                 setupStatus: "STORED",
                 id: "stored"
             }));
-            await tableDatabase.upsert(new TableDto({
+            await storeTables(tableDatabase, new TableDto({
                 minCapacity: 1,
                 maxCapacity: 2,
                 name: "Unknown",

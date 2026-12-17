@@ -31,17 +31,14 @@ enum TableSetupStatus {
   ORDERED
 }
 
+/// Identity anchor of a table. All business state (name, capacity, status, ...) lives in the
+/// TableHistory event stream and is projected by the TableView. The row exists so that
+/// reservations, tasks and history can reference a table with referential integrity.
 model Table {
-  id             String                 @id @default(uuid())
-  name           String                 @db.VarChar(255)
-  shape          String                 @db.VarChar(255)
-  minCapacity    Int
-  maxCapacity    Int
-  communityTable Boolean                @default(false)
-  isActive       Boolean                @default(true)
-  setupStatus    TableSetupStatus       @default(UNKNOWN)
-  reservations   ReservationTable[]
-  tasks          ReservationTaskTable[]
+  id           String                 @id @default(uuid())
+  reservations ReservationTable[]
+  tasks        ReservationTaskTable[]
+  history      TableHistory[]
 }
 
 enum ReservationTaskType {
@@ -91,4 +88,28 @@ model ReservationTable {
 
   @@id([reservationId, tableId])
   @@index([tableId])
+}
+
+enum TableHistoryEvent {
+  TABLE_CREATED
+  TABLE_ACTIVATED
+  TABLE_DEACTIVATED
+  TABLE_SETUP_STATUS_CHANGED
+  TABLE_STATE_CHANGED
+  TABLE_NAME_CHANGED
+}
+
+model TableHistory {
+  id         String            @id @default(uuid())
+  eventType  TableHistoryEvent
+  tableId    String
+  version    Int
+  createdAt  DateTime          @default(now())
+  createdBy  String            @db.VarChar(255)
+  occurredAt DateTime
+  reason     String?           @db.VarChar(255)
+  payload    Json
+  table      Table             @relation(fields: [tableId], references: [id], onDelete: Restrict)
+
+  @@unique([tableId, version])
 }
