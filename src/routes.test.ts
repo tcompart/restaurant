@@ -295,6 +295,21 @@ describe('routes', () => {
       await changeTableStatusRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.send).toHaveBeenCalledWith('Table change is blocked by future reservations.');
+    });
+
+    test('does not echo the table id in a conflict response', async () => {
+      const table = await firstTable();
+      jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError('<script>alert(1)</script>'));
+      const req = {
+        params: {tableId: table.id},
+        body: {name: 'Bar', isActive: true, reason: 'Renamed'}
+      } as unknown as Request;
+      const res = createResponse();
+
+      await changeTableStatusRoute()(req, res);
+
+      expect(res.send).toHaveBeenCalledWith('Table was changed concurrently. Please retry.');
     });
 
     test('rejects a concurrent table change with 409', async () => {

@@ -49,11 +49,7 @@ export class InMemoryEventStore implements EventStore {
     async append(events: TableHistoryEvent[], expectedVersion?: number): Promise<TableHistoryEvent[]> {
         const versions = new Map<string, number>();
         const staged = events.map(event => {
-            let current = versions.get(event.tableId);
-            if (current === undefined) {
-                current = this.currentVersion(event.tableId);
-                assertExpectedVersion(event.tableId, current, expectedVersion);
-            }
+            const current = versions.get(event.tableId) ?? this.verifiedCurrentVersion(event.tableId, expectedVersion);
             assertStreamTransition(event, current);
             const version = event.version ?? current + 1;
             versions.set(event.tableId, version);
@@ -76,6 +72,12 @@ export class InMemoryEventStore implements EventStore {
         return this.events.filter(event => isWithin(event, from, to));
     }
 
+    private verifiedCurrentVersion(tableId: string, expectedVersion?: number): number {
+        const current = this.currentVersion(tableId);
+        assertExpectedVersion(tableId, current, expectedVersion);
+        return current;
+    }
+
     private currentVersion(tableId: string): number {
         return this.events
             .filter(event => event.tableId === tableId)
@@ -94,33 +96,10 @@ export class DatabaseEventRepository implements EventStore {
             const versions = new Map<string, number>();
             const saved: TableHistoryEvent[] = [];
             for (const event of events) {
-                let current = versions.get(event.tableId);
-                if (current === undefined) {
-                    current = await this.currentVersion(tx, event.tableId);
-                    assertExpectedVersion(event.tableId, current, expectedVersion);
-                }
+                const current = versions.get(event.tableId) ?? await this.verifiedCurrentVersion(tx, event.tableId, expectedVersion);
                 assertStreamTransition(event, current);
-                if (event.eventType === "TABLE_CREATED") {
-                    // The identity anchor lets reservations, tasks and history reference the table.
-                    await tx.table.upsert({where: {id: event.tableId}, create: {id: event.tableId}, update: {}});
-                }
                 const version = event.version ?? current + 1;
-                try {
-                    await tx.tableHistory.create({
-                        data: {
-                            eventType: event.eventType,
-                            payload: event.payload as Prisma.InputJsonValue,
-                            tableId: event.tableId,
-                            version,
-                            createdAt: event.createdAt,
-                            createdBy: event.createdBy,
-                            occurredAt: event.occurredAt,
-                            reason: event.reason
-                        }
-                    });
-                } catch (error) {
-                    throw isUniqueViolation(error) ? new TableConcurrencyError(event.tableId) : error;
-                }
+                await this.write(tx, event, version);
                 versions.set(event.tableId, version);
                 saved.push({...event, version});
             }
@@ -147,6 +126,35 @@ export class DatabaseEventRepository implements EventStore {
             orderBy: [{version: 'asc'}, {createdAt: 'asc'}]
         });
         return rows.map(toDomainEvent);
+    }
+
+    private async write(tx: Prisma.TransactionClient, event: TableHistoryEvent, version: number): Promise<void> {
+        if (event.eventType === "TABLE_CREATED") {
+            // The identity anchor lets reservations, tasks and history reference the table.
+            await tx.table.upsert({where: {id: event.tableId}, create: {id: event.tableId}, update: {}});
+        }
+        try {
+            await tx.tableHistory.create({
+                data: {
+                    eventType: event.eventType,
+                    payload: event.payload as Prisma.InputJsonValue,
+                    tableId: event.tableId,
+                    version,
+                    createdAt: event.createdAt,
+                    createdBy: event.createdBy,
+                    occurredAt: event.occurredAt,
+                    reason: event.reason
+                }
+            });
+        } catch (error) {
+            throw isUniqueViolation(error) ? new TableConcurrencyError(event.tableId) : error;
+        }
+    }
+
+    private async verifiedCurrentVersion(tx: Prisma.TransactionClient, tableId: string, expectedVersion?: number): Promise<number> {
+        const current = await this.currentVersion(tx, tableId);
+        assertExpectedVersion(tableId, current, expectedVersion);
+        return current;
     }
 
     private async currentVersion(tx: Prisma.TransactionClient, tableId: string): Promise<number> {

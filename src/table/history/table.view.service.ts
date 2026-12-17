@@ -86,7 +86,7 @@ export class TableViewService implements TableView {
         if (events.length === 0) {
             throw new Error(`Table ${tableId} not found`);
         }
-        return {table: replay(events)[0], version: events[events.length - 1].version ?? 0};
+        return {table: replay(events)[0], version: events.at(-1)?.version ?? 0};
     }
 
     async getActiveAndAvailableTables(): Promise<Table[]> {
