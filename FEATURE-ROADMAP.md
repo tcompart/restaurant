@@ -240,3 +240,38 @@ Reduktion von Wartezeiten und Entlastung des Personals durch digitale Bestell- u
 - **Backend:** Node.js (TypeScript), Go oder Python (FastAPI/Django) mit PostgreSQL für relationale Integrität und Constraints.
 - **Echtzeit-Synchronisation:** WebSockets oder SSE (Server-Sent Events) für Tischstatus und Live-Küchenansicht.
 - **Transaktionssicherheit:** Row-Level Locks bei Reservierungsanfragen, um Doppelbelegungen im Millisekundenbereich zu verhindern.
+
+## Betrieb & Deployment
+
+Dieser Abschnitt gilt phasenübergreifend: Jedes Feature muss im produktiven Betrieb lauffähig bleiben. Ziel ist eine Pipeline, die von `main` aus automatisch ausrollt und sich später auch auf andere Plattformen übertragen lässt.
+
+### Grundsätze
+
+- **Das Container-Image ist die Auslieferungseinheit.** Es wird einmal gebaut und getestet und dann unverändert auf jeder Plattform betrieben. Plattformspezifisch ist nur eine dünne Konfiguration (derzeit `fly.toml`).
+- **Eine Installation pro Restaurant.** Jedes Restaurant erhält eine eigene App-Instanz und eine eigene Datenbank; der Tischbestand wird beim ersten Start aus `config/tables.json` angelegt.
+- **Schnittstelle zur Plattform:** `NODE_ENV=PROD`, `PORT` und `DATABASE_URL` (als Secret). Benötigt wird PostgreSQL 18; lokal, in der CI und in Produktion läuft dieselbe Hauptversion.
+- **Migrationen laufen vor dem Start der neuen Version** und sind auf `main` unveränderlich (Vorwärts-Migrationen mit Datenübernahme).
+- **Minimale Kosten:** Die App fährt bei Leerlauf herunter und startet bei der nächsten Anfrage.
+
+### Erreicht
+
+- Produktion läuft auf Fly.io in Frankfurt: die App (`my-restaurant-app`) und PostgreSQL 18 als eigene App (`restaurant-db`) mit dauerhaftem Volume.
+- Die App nutzt einen eigenen Datenbanknutzer ohne Sonderrechte, dem nur die eigene Datenbank gehört.
+- Die Datenbank ist nicht öffentlich erreichbar, nur im privaten Netz.
+- Die App läuft vorerst privat ohne öffentliche IP und ist nur über das private Netz (Flycast) erreichbar.
+- Es läuft genau eine Instanz; gleichzeitige Anfragen sind pro Instanz begrenzt, damit die Datenbank nicht überlastet wird.
+- Die Migrationen werden beim Start des Containers angewendet.
+
+### Nächste Schritte
+
+- **Automatisches Deployment von `main`:** Nach erfolgreichen Tests baut die Pipeline das Image und rollt es aus. Das Image wird in einer Registry abgelegt, damit es auch für andere Plattformen bereitsteht.
+- **Backups:** Zusätzlich zu den Snapshots der Plattform regelmäßige Datenbank-Dumps an einem anderen Ort; die Wiederherstellung wird erprobt. Die Tisch-Historie ist die einzige Quelle für den Tischzustand und darf nicht verloren gehen.
+- **Migrationen als eigener Deploy-Schritt:** Schlägt eine Migration fehl, wird nicht ausgerollt und die bisherige Version läuft weiter. Zugleich verkürzt sich der Start von rund 20 auf wenige Sekunden.
+- **Kosten senken:** Auch die Datenbank fährt bei Leerlauf herunter.
+
+### Voraussetzungen für den öffentlichen Betrieb
+
+- Anmeldung für das Personal; Reservierungen mit Namen und E-Mail-Adressen der Gäste und die Tischverwaltung dürfen nicht öffentlich zugänglich sein.
+- HTTPS wird erzwungen.
+- Begrenzung der Anfragen pro Client (Rate-Limiting).
+- Eine konfigurierbare öffentliche Adresse für die Links der API; derzeit wird der interne Hostname der Maschine verwendet.
