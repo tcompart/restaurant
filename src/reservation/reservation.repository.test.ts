@@ -5,10 +5,17 @@ import {ReservationImpl} from "./reservation";
 describe('ReservationRepository', () => {
 
     const findMany = jest.fn();
+    const findUnique = jest.fn();
+    const updateMany = jest.fn();
     const prismaStub = {
-        reservation: {findMany: (...args: unknown[]) => findMany(...args)},
+        reservation: {
+            findMany: (...args: unknown[]) => findMany(...args),
+            findUnique: (...args: unknown[]) => findUnique(...args),
+            updateMany: (...args: unknown[]) => updateMany(...args)
+        },
         $disconnect: jest.fn(),
     } as any;
+    const occupying = {in: ["PENDING", "CONFIRMED", "SEATED"]};
 
 
     describe('in memory', () => {
@@ -37,11 +44,108 @@ describe('ReservationRepository', () => {
             await expect(result).rejects.toBeInstanceOf(BadRequest);
             await expect(result).rejects.toThrow("Start date is after end date.");
         });
+
+        describe('status', () => {
+            const at = new Date(2030, 0, 15, 12, 0);
+
+            test('a created reservation is pending', async () => {
+                const database = new InMemoryReservationRepository();
+
+                const created = await database.create(new ReservationImpl(at, 'guest@example.com', 'Guest', 2));
+
+                await expect(database.findById(created.id)).resolves.toMatchObject({status: 'PENDING'});
+            });
+
+            test('an atomically reserved reservation is pending', async () => {
+                const database = new InMemoryReservationRepository();
+
+                await database.reserveAtomically([{tableId: 't1'}], at, at, () => (
+                    {id: 'r1', at: at.toISOString(), email: 'guest@example.com', name: 'Guest', quantity: 2}
+                ));
+
+                await expect(database.findById('r1')).resolves.toMatchObject({status: 'PENDING', tables: [{tableId: 't1'}]});
+            });
+
+            test('finds nothing for an unknown id', async () => {
+                await expect(new InMemoryReservationRepository().findById('unknown')).resolves.toBeNull();
+            });
+
+            test('changes the status only while it is still the expected one', async () => {
+                const database = new InMemoryReservationRepository();
+                const created = await database.create(new ReservationImpl(at, 'guest@example.com', 'Guest', 2));
+
+                await expect(database.changeStatus(created.id, 'CONFIRMED', 'SEATED')).resolves.toBe(false);
+                await expect(database.changeStatus(created.id, 'PENDING', 'CONFIRMED')).resolves.toBe(true);
+                await expect(database.findById(created.id)).resolves.toMatchObject({status: 'CONFIRMED'});
+            });
+
+            test('reads only reservations that occupy a table', async () => {
+                const database = new InMemoryReservationRepository();
+                await database.create(new ReservationImpl(at, 'guest@example.com', 'Kept', 2));
+                const cancelled = await database.create(new ReservationImpl(at, 'guest@example.com', 'Cancelled', 2));
+                await database.changeStatus(cancelled.id, 'PENDING', 'CANCELLED');
+
+                expect(Array.from(await database.read(at), reservation => reservation.name)).toEqual(['Kept']);
+                expect(Array.from(await database.read(at, at), reservation => reservation.name)).toEqual(['Kept']);
+            });
+
+            test('an atomic reservation sees every reservation of its tables within the given window', async () => {
+                const database = new InMemoryReservationRepository();
+                const overlapping = new Date(2030, 0, 15, 12, 30);
+                await database.reserveAtomically([{tableId: 't1'}], overlapping, overlapping, () => (
+                    {id: 'r1', at: overlapping.toISOString(), email: 'guest@example.com', name: 'Overlapping', quantity: 2}
+                ));
+                const decide = jest.fn().mockReturnValue(null);
+
+                await database.reserveAtomically([{tableId: 't1'}], new Date(2030, 0, 15, 10, 20), new Date(2030, 0, 15, 13, 40), decide);
+
+                expect(Array.from(decide.mock.calls[0][0], (reservation: {name: string}) => reservation.name)).toEqual(['Overlapping']);
+            });
+
+            test('an atomic reservation ignores reservations that no longer occupy the table', async () => {
+                const database = new InMemoryReservationRepository();
+                const reservation = {id: 'r1', at: at.toISOString(), email: 'guest@example.com', name: 'Guest', quantity: 2};
+                await database.reserveAtomically([{tableId: 't1'}], at, at, () => reservation);
+                await database.changeStatus('r1', 'PENDING', 'CANCELLED');
+                const decide = jest.fn().mockReturnValue({...reservation, id: 'r2'});
+
+                await expect(database.reserveAtomically([{tableId: 't1'}], at, at, decide)).resolves.toBe(true);
+                expect(Array.from(decide.mock.calls[0][0])).toEqual([]);
+            });
+        });
     });
 
     describe('in db', () => {
         beforeEach(() => {
             findMany.mockReset().mockResolvedValue([]);
+            findUnique.mockReset().mockResolvedValue(null);
+            updateMany.mockReset();
+        });
+
+        test('changes the status only while it is still the expected one', async () => {
+            updateMany.mockResolvedValueOnce({count: 1}).mockResolvedValueOnce({count: 0});
+            const repository = new DatabaseReservationRepository(prismaStub);
+
+            await expect(repository.changeStatus('r1', 'PENDING', 'CONFIRMED')).resolves.toBe(true);
+            await expect(repository.changeStatus('r1', 'PENDING', 'CANCELLED')).resolves.toBe(false);
+            expect(updateMany).toHaveBeenCalledWith({where: {id: 'r1', status: 'PENDING'}, data: {status: 'CONFIRMED'}});
+        });
+
+        test('finds a reservation with its status and tables by id', async () => {
+            const at = new Date(2030, 0, 15, 12, 0);
+            findUnique.mockResolvedValue({
+                id: 'r1', at, createdAt: at, email: 'guest@example.com', name: 'Guest', quantity: 2,
+                status: 'SEATED', tables: [{tableId: 't1'}]
+            });
+
+            await expect(new DatabaseReservationRepository(prismaStub).findById('r1')).resolves.toMatchObject({
+                id: 'r1', status: 'SEATED', tables: [{tableId: 't1'}]
+            });
+            expect(findUnique).toHaveBeenCalledWith({where: {id: 'r1'}, include: {tables: true}});
+        });
+
+        test('finds nothing for an unknown id', async () => {
+            await expect(new DatabaseReservationRepository(prismaStub).findById('unknown')).resolves.toBeNull();
         });
 
         test('queries exact inclusive bounds across days', async () => {
@@ -69,7 +173,7 @@ describe('ReservationRepository', () => {
                     tables: [{tableId: "4324898"}],
                 }
             ]);
-            expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: from, lte: to}}});
+            expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: from, lte: to}, status: occupying}});
         });
 
         test('queries the entire local day when only one date is supplied', async () => {
@@ -79,7 +183,7 @@ describe('ReservationRepository', () => {
 
             await new DatabaseReservationRepository(prismaStub).read(at);
 
-            expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: start, lte: end}}});
+            expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: start, lte: end}, status: occupying}});
         });
 
         test('uses an exact instant when both bounds are equal', async () => {
@@ -87,7 +191,7 @@ describe('ReservationRepository', () => {
 
             await new DatabaseReservationRepository(prismaStub).read(at, at);
 
-            expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: at, lte: at}}});
+            expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: at, lte: at}, status: occupying}});
         });
 
         test('rejects reversed bounds without querying', async () => {
@@ -108,7 +212,7 @@ describe('ReservationRepository', () => {
                 const end = new Date(2025, 2, 31, 23, 59, 59, 999);
 
                 await expect(new DatabaseReservationRepository(prismaStub).read(at)).resolves.toEqual([]);
-                expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: start, lte: end}}});
+                expect(findMany).toHaveBeenCalledWith({include: { tables: true }, where: {at: {gte: start, lte: end}, status: occupying}});
             } finally {
                 jest.useRealTimers();
             }

@@ -1,6 +1,7 @@
 import {Link, ResponseBody} from "./http/responsebody";
 import "dotenv/config";
 import {
+  changeReservationStatusRoute,
   changeTableStatusRoute,
   completeReservationTaskRoute,
   configuration,
@@ -8,6 +9,7 @@ import {
   createCalendarRoute,
   createReservationRoute,
   getReservationTasksRoute,
+  getReservationRoute,
   getReservationsRoute,
   getTablesRoute
 } from "./routes";
@@ -48,6 +50,8 @@ app.post('/reservations', createReservationRoute());
 app.get('/reservations/availability', createAvailabilityRoute());
 app.get('/reservations/calendar', createCalendarRoute());
 app.get('/reservations', getReservationsRoute());
+app.get('/reservations/:id', getReservationRoute());
+app.patch('/reservations/:id/status', changeReservationStatusRoute());
 app.get('/tables', getTablesRoute());
 app.patch('/tables/:tableId/status', changeTableStatusRoute());
 app.get('/tables/tasks', getReservationTasksRoute());

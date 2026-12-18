@@ -9,7 +9,12 @@ import {InMemoryReservationRepository} from "./reservation.repository";
 import {Configuration} from "../configuration/configuration";
 import {ReservationDTO, ReservationImpl} from "./reservation";
 import {TimeOfDay} from "../time/timeOfDay";
-import {BadRequest, TooManyReservationError} from "../error/errorHandling";
+import {
+    BadRequest,
+    ReservationNotFoundError,
+    ReservationStatusChangeError,
+    TooManyReservationError
+} from "../error/errorHandling";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -42,6 +47,49 @@ describe('ReservationService', () => {
         });
     });
 
+
+    describe('status', () => {
+        let repository: InMemoryReservationRepository;
+        let service: ReservationService;
+
+        beforeEach(() => {
+            repository = new InMemoryReservationRepository();
+            service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()), {} as Configuration, new InMemoryReservationTaskRepository());
+        });
+
+        const createReservation = () => repository.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someEmail, someName, 2));
+
+        test('changes the status along an allowed transition', async () => {
+            const {id} = await createReservation();
+
+            await expect(service.changeStatus(id, 'CONFIRMED')).resolves.toMatchObject({id, status: 'CONFIRMED'});
+        });
+
+        test('rejects a transition that is not allowed and keeps the status', async () => {
+            const {id} = await createReservation();
+
+            await expect(service.changeStatus(id, 'SEATED')).rejects.toThrow(ReservationStatusChangeError);
+            await expect(service.getById(id)).resolves.toMatchObject({status: 'PENDING'});
+        });
+
+        test('rejects the change when the status was changed concurrently', async () => {
+            const {id} = await createReservation();
+            jest.spyOn(repository, 'changeStatus').mockResolvedValueOnce(false);
+
+            await expect(service.changeStatus(id, 'CONFIRMED')).rejects.toThrow(ReservationStatusChangeError);
+        });
+
+        test('rejects a status change of an unknown reservation', async () => {
+            await expect(service.changeStatus('unknown', 'CONFIRMED')).rejects.toThrow(ReservationNotFoundError);
+        });
+
+        test('finds a reservation by id', async () => {
+            const {id} = await createReservation();
+
+            await expect(service.getById(id)).resolves.toMatchObject({id, status: 'PENDING'});
+            await expect(service.getById('unknown')).rejects.toThrow(ReservationNotFoundError);
+        });
+    });
 
     describe('reserve', () => {
         let reservationDatabase: InMemoryReservationRepository;

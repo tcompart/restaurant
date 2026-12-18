@@ -116,6 +116,18 @@ describe('reservation', () => {
            ]);
        });
 
+       test('accepts only one of two concurrent bookings with overlapping start times on a regular table', async () => {
+           const controller = new ReservationController(repository, tableView);
+
+           const results = await Promise.allSettled([
+               controller.post(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), 'first@example.com', 'First', 2)),
+               controller.post(new ReservationDTO(new Date(2030, 0, 15, 12, 30).toISOString(), 'second@example.com', 'Second', 2))
+           ]);
+
+           expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+           await expect(repository.read(new Date(2030, 0, 15))).resolves.toHaveLength(1);
+       });
+
        test('persists overlapping reservations on a communal table until its capacity is full', async () => {
            await deleteAllTables(prisma);
            const table = await saveTable(tableEvents, new TableDto({minCapacity: 1, maxCapacity: 4, name: "Communal", communityTable: true, shape: "round", isActive: true, setupStatus: "SET_UP"}));

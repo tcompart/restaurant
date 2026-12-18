@@ -262,3 +262,30 @@ describe("migration to the table event stream", () => {
         });
     });
 });
+
+describe("migration to the reservation status", () => {
+    const STATUS_MIGRATION = "20261218100000_reservation_status";
+    const adminUrl = databaseUrl("postgres");
+    let database: string;
+
+    beforeEach(async () => {
+        database = `migration_test_${randomUUID().split("-").join("")}`;
+        await withClient(adminUrl, client => client.query(`CREATE DATABASE "${database}"`));
+    });
+
+    afterEach(async () => {
+        await withClient(adminUrl, client => client.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`));
+    });
+
+    test("confirms existing reservations and starts new ones as pending", async () => {
+        const rows = await withClient(databaseUrl(database), async client => {
+            await applyMigrations(client, MIGRATIONS.filter(name => name < STATUS_MIGRATION));
+            await client.query(`INSERT INTO "Reservation" ("id", "at", "name", "email", "quantity") VALUES ('existing', now(), 'Alt', 'alt@example.com', 2)`);
+            await applyMigrations(client, MIGRATIONS.filter(name => name >= STATUS_MIGRATION));
+            await client.query(`INSERT INTO "Reservation" ("id", "at", "name", "email", "quantity") VALUES ('new', now(), 'Neu', 'neu@example.com', 2)`);
+            return client.query(`SELECT "id", "status" FROM "Reservation" ORDER BY "id"`);
+        });
+
+        expect(rows.rows).toEqual([{id: "existing", status: "CONFIRMED"}, {id: "new", status: "PENDING"}]);
+    });
+});

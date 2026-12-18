@@ -18,8 +18,18 @@ model Reservation {
   name      String             @db.VarChar(255)
   email     String
   quantity  Int                @default(0)
+  status    ReservationStatus  @default(PENDING)
   tables    ReservationTable[]
   tasks     ReservationTask[]
+}
+
+enum ReservationStatus {
+  PENDING
+  CONFIRMED
+  SEATED
+  COMPLETED
+  CANCELLED
+  NO_SHOW
 }
 
 enum TableSetupStatus {

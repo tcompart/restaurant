@@ -1,6 +1,11 @@
 import {TableDto} from "./table";
 import TableService from "./table.service";
-import {ReservationRepository} from "../reservation/reservation.repository";
+import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
+import {ReservationDTO} from "../reservation/reservation";
+import dayjs from "dayjs";
+import duration from "dayjs/plugin/duration";
+
+dayjs.extend(duration);
 import {InMemoryEventStore} from "./history/event.repository";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
@@ -18,7 +23,9 @@ describe("TableService", () => {
             create: jest.fn(),
             reserveAtomically: jest.fn(),
             read: jest.fn().mockResolvedValue([]),
-            delete: jest.fn()
+            delete: jest.fn(),
+            findById: jest.fn(),
+            changeStatus: jest.fn()
         };
         service = new TableService(eventStore, new TableViewService(eventStore), reservations);
     });
@@ -232,6 +239,18 @@ describe("TableService", () => {
             expect(result.affectedReservations[0]).toMatchObject({reservationId: "r1", name: "A", quantity: 2});
         });
 
+        test("previews reservations that are still in progress, but not those that already ended", async () => {
+            const repository = new InMemoryReservationRepository();
+            const tableService = new TableService(eventStore, new TableViewService(eventStore), repository, dayjs.duration({minutes: 100}));
+            const table = await storeTable(eventStore);
+            await repository.create(new ReservationDTO(new Date(2030, 0, 15, 10, 0).toISOString(), "ended@example.com", "Ended", 2, [{tableId: table.id}]));
+            await repository.create(new ReservationDTO(new Date(2030, 0, 15, 11, 0).toISOString(), "seated@example.com", "Seated", 2, [{tableId: table.id}]));
+
+            const {affectedReservations} = await tableService.prepareDeactivation(table.id, new Date(2030, 0, 15, 12, 0));
+
+            expect(Array.from(affectedReservations, reservation => reservation.name)).toEqual(["Seated"]);
+        });
+
         test("rejects deactivation preview for unknown table", async () => {
             await expect(service.prepareDeactivation("unknown")).rejects.toThrow("Table unknown not found");
             expect(reservations.read).not.toHaveBeenCalled();
@@ -258,6 +277,18 @@ describe("TableService", () => {
                     version: 2
                 })
             ]);
+        });
+
+        test("a cancelled reservation no longer blocks the deactivation", async () => {
+            const repository = new InMemoryReservationRepository();
+            const tableService = new TableService(eventStore, new TableViewService(eventStore), repository);
+            const table = await storeTable(eventStore);
+            const tomorrow = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
+            const {id} = await repository.create(new ReservationDTO(tomorrow, "a@example.com", "A", 2, [{tableId: table.id}]));
+            await repository.changeStatus(id, "PENDING", "CANCELLED");
+
+            await expect(tableService.updateTable(table.id, {name: table.name, isActive: false, reason: "Defekt"}))
+                .resolves.toEqual([expect.objectContaining({eventType: "TABLE_DEACTIVATED"})]);
         });
 
         test("blocked deactivation writes none of the requested changes", async () => {

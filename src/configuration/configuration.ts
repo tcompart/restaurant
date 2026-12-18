@@ -1,9 +1,11 @@
 import Table, {TableDto} from "../table/table";
 import {TimeOfDay} from "../time/timeOfDay";
-import {Duration} from "dayjs/plugin/duration";
+import duration, {Duration} from "dayjs/plugin/duration";
 import dayjs from "dayjs";
 import {readFileSync} from "node:fs";
 import {resolve} from "node:path";
+
+dayjs.extend(duration);
 
 const MAX_TABLES = 100;
 
@@ -56,11 +58,13 @@ export function loadTables(filePath: string = process.env.TABLE_CONFIG_FILE ?? "
     return tables;
 }
 
+export const DEFAULT_SEATING_DURATION: Duration = dayjs.duration({minutes: 100});
+
 export class Default implements Configuration {
     tables: Table[] = loadTables();
     opens: TimeOfDay = new TimeOfDay(8);
     lastSeating: TimeOfDay = new TimeOfDay(20, 30);
-    seatingDuration: Duration = dayjs.duration({minutes: 100});
+    seatingDuration: Duration = DEFAULT_SEATING_DURATION;
 }
 
 export interface Configuration {

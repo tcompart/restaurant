@@ -1,5 +1,6 @@
 import dayjs from "dayjs";
-import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
+import {Reservation, ReservationDTO, ReservationImpl, StoredReservation} from "./reservation";
+import {isReservationStatus} from "./reservation.status";
 import {isValidDate} from "../validation/validator.date";
 import {TableView} from "../table/history/table.view.service";
 import ReservationService from "./reservation.service";
@@ -26,7 +27,7 @@ export class ReservationController {
     this._service = new ReservationService(db, tableView, configuration, taskRepository);
   }
 
-  async post(reservationDTO: ReservationDTO): Promise<Identifiable> {
+  async post(reservationDTO: ReservationDTO): Promise<ReservationImpl> {
     const reservation = this.validateReservation(reservationDTO);
     return this._service.applyReservation(reservation);
   }
@@ -63,6 +64,17 @@ export class ReservationController {
     } catch (error: any) {
       throw new BadRequest(error.message, "400");
     }
+  }
+
+  async changeStatus(id: string, status: string): Promise<StoredReservation> {
+    if (!isReservationStatus(status)) {
+      throw new BadRequest("status must be a known reservation status", "400");
+    }
+    return this._service.changeStatus(id, status);
+  }
+
+  async getById(id: string): Promise<StoredReservation> {
+    return this._service.getById(id);
   }
 
   async get(params? : Map<string, object>) : Promise<Reservation[]> {

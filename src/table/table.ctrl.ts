@@ -3,6 +3,8 @@ import TableService from "./table.service";
 import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
 import {EventStore, InMemoryEventStore} from "./history/event.repository";
 import {TableViewService} from "./history/table.view.service";
+import {Duration} from "dayjs/plugin/duration";
+import {DEFAULT_SEATING_DURATION} from "../configuration/configuration";
 
 interface TableChangeRequest {
     tableId: string;
@@ -18,9 +20,10 @@ export class TableController {
 
     constructor(
         eventStore: EventStore = new InMemoryEventStore(),
-        reservationRepository: ReservationRepository = new InMemoryReservationRepository()
+        reservationRepository: ReservationRepository = new InMemoryReservationRepository(),
+        seatingDuration: Duration = DEFAULT_SEATING_DURATION
     ) {
-        this._service = new TableService(eventStore, new TableViewService(eventStore), reservationRepository);
+        this._service = new TableService(eventStore, new TableViewService(eventStore), reservationRepository, seatingDuration);
     }
 
     getAllTables(): Promise<Table[]> {
