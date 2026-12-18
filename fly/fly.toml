@@ -1,0 +1,13 @@
+app = "restaurant-db"
+primary_region = "fra"
+[build]
+    image = "postgres:18"
+
+[mounts]
+    source = "pgdata"
+    destination = "/var/lib/postgresql"
+
+[[vm]]
+    memory = "512mb"
+    cpu_kind = "shared"
+    cpus = 1
