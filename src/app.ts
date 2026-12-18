@@ -36,7 +36,7 @@ let shuttingDown = false;
 app.get('/', (_req: any, res: any) => {
   res.setHeader('Content-Type', 'application/json;charset=utf-8');
   res.send(new ResponseBody([
-      new Link("urn:addReservation", new URL(host + "/reservation")),
+      new Link("urn:addReservation", new URL(host + "/reservations")),
       new Link("urn:reservations", new URL(host + "/reservations")),
       new Link("urn:reservationAvailability", new URL(host + "/reservations/availability")),
       new Link("urn:reservationCalendar", new URL(host + "/reservations/calendar"))

@@ -25,7 +25,7 @@ describe('Restaurant', () => {
     expect(result.body).toStrictEqual({
       "links": [
         {
-          "href": `http://${host}:3000/reservation`,
+          "href": `http://${host}:3000/reservations`,
           "rel": "urn:addReservation",
         },
         {
