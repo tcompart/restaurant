@@ -23,22 +23,22 @@ describe('Restaurant', () => {
       .expect('Content-Type', /json/)
       .expect(200);
     expect(result.body).toStrictEqual({
-      "_links": [
+      "links": [
         {
-          "_href": `http://${host}:3000/reservation`,
-          "_rel": "urn:addReservation",
+          "href": `http://${host}:3000/reservation`,
+          "rel": "urn:addReservation",
         },
         {
-          "_href": `http://${host}:3000/reservations`,
-          "_rel": "urn:reservations",
+          "href": `http://${host}:3000/reservations`,
+          "rel": "urn:reservations",
         },
         {
-          "_href": `http://${host}:3000/reservations/availability`,
-          "_rel": "urn:reservationAvailability",
+          "href": `http://${host}:3000/reservations/availability`,
+          "rel": "urn:reservationAvailability",
         },
         {
-          "_href": `http://${host}:3000/reservations/calendar`,
-          "_rel": "urn:reservationCalendar",
+          "href": `http://${host}:3000/reservations/calendar`,
+          "rel": "urn:reservationCalendar",
         }
       ]});
   });
@@ -49,7 +49,7 @@ describe('Restaurant', () => {
         .expect('Content-Type', /json/)
         .expect(200)
         .then(res => {
-          expect(res.body._links[0]._rel).toBe("urn:addReservation");
+          expect(res.body.links[0].rel).toBe("urn:addReservation");
         });
   });
 
