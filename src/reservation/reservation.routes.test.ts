@@ -1,51 +1,21 @@
-import {Request, Response} from 'express';
+import {Request} from 'express';
 import {
   changeReservationStatusRoute,
-  changeTableStatusRoute,
-  completeReservationTaskRoute,
   createAvailabilityRoute,
   createCalendarRoute,
   createReservationRoute,
   getReservationRoute,
-  getReservationTasksRoute,
-  getTablesRoute,
-} from "./routes";
-import {InMemoryEventStore} from "./table/history/event.repository";
-import {TableViewService} from "./table/history/table.view.service";
-import {changeSetupStatus, storeTable} from "./table/table.test.fixture";
-import * as services from "./bootstrap/service-injection";
-import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
-import {InMemoryReservationRepository} from "./reservation/reservation.repository";
-import {ReservationDTO} from "./reservation/reservation";
-import {TableConcurrencyError} from "./error/errorHandling";
+  getReservationsRoute,
+} from "./reservation.routes";
+import {InMemoryReservationRepository} from "./reservation.repository";
+import {ReservationDTO} from "./reservation";
+import {createQueryRequest, createResponse, sentJson, stubServices} from "../http/http.test.fixture";
 
-function createResponse(): Response {
-  return {
-    setHeader: jest.fn(),
-    status: jest.fn().mockReturnThis(),
-    send: jest.fn().mockReturnThis()
-  } as unknown as Response;
-}
-
-function createQueryRequest(query: Request['query']): Request {
-  return {query} as unknown as Request;
-}
-
-describe('routes', () => {
-  let taskRepository: InMemoryReservationTaskRepository;
+describe('reservation routes', () => {
   let reservationRepository: InMemoryReservationRepository;
-  let tableEvents: InMemoryEventStore;
-
-  const firstTable = async () => (await new TableViewService(tableEvents).getAllTables())[0];
 
   beforeEach(async () => {
-    reservationRepository = new InMemoryReservationRepository();
-    jest.spyOn(services, 'getReservationRepository').mockReturnValue(reservationRepository);
-    tableEvents = new InMemoryEventStore();
-    jest.spyOn(services, 'getTableEventStore').mockReturnValue(tableEvents);
-    taskRepository = new InMemoryReservationTaskRepository();
-    jest.spyOn(services, 'getReservationTaskRepository').mockReturnValue(taskRepository);
-    await storeTable(tableEvents, {minCapacity: 1, maxCapacity: 10, name: 'Test Table', communityTable: false, shape: 'square', isActive: true, setupStatus: 'SET_UP'});
+    ({reservationRepository} = await stubServices());
   });
 
   afterEach(() => {
@@ -75,7 +45,7 @@ describe('routes', () => {
       await createReservationRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(201);
-      expect(JSON.parse(jest.mocked(res.send).mock.calls[0][0])).toEqual({
+      expect(sentJson(res)).toEqual({
         msg: 'Reservation accepted.',
         id: expect.any(String),
         status: 'PENDING'
@@ -178,7 +148,7 @@ describe('routes', () => {
       await createCalendarRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
+      const responseBody = sentJson(res);
 
       const expectedSlots = [0, 30, 60, 90].map(minutes =>
           new Date(from.getTime() + minutes * 60_000).toISOString()
@@ -232,105 +202,29 @@ describe('routes', () => {
     });
   });
 
-  describe('table routes', () => {
-    test('lists tables', async () => {
-      const req = {} as Request;
+  describe('getReservationsRoute', () => {
+    test('lists occupying reservations', async () => {
+      const tomorrowAtNoon = new Date();
+      tomorrowAtNoon.setDate(tomorrowAtNoon.getDate() + 1);
+      tomorrowAtNoon.setHours(12, 0, 0, 0);
+      await reservationRepository.create(new ReservationDTO(tomorrowAtNoon.toISOString(), 'g@example.com', 'Guest', 2));
       const res = createResponse();
 
-      await getTablesRoute()(req, res);
+      await getReservationsRoute()({} as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
-      expect(responseBody.tables).toHaveLength(1);
-      expect(responseBody.tables[0].name).toBe('Test Table');
+      expect(sentJson(res).reservations).toEqual([expect.objectContaining({name: 'Guest', status: 'PENDING'})]);
     });
 
-    test('updates table status', async () => {
-      const table = await firstTable();
-      const req = {
-        params: {tableId: table.id},
-        body: {name: table.name, isActive: true, reason: 'Prepared', tableStatus: 'SET_UP'}
-      } as unknown as Request;
+    test('reports a failing lookup with 500', async () => {
+      jest.spyOn(reservationRepository, 'read').mockRejectedValue(new Error('database unavailable'));
       const res = createResponse();
 
-      await changeTableStatusRoute()(req, res);
+      await getReservationsRoute()({} as Request, res);
 
-      expect(res.status).toHaveBeenCalledWith(200);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
-      expect(responseBody.table.setupStatus).toBe('SET_UP');
-    });
-
-    test('switches a table to a community table', async () => {
-      const table = await firstTable();
-      const req = {
-        params: {tableId: table.id},
-        body: {name: table.name, isActive: true, reason: 'Umbau', communityTable: true}
-      } as unknown as Request;
-      const res = createResponse();
-
-      await changeTableStatusRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(200);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
-      expect(responseBody.table.isCommunityTable).toBe(true);
-    });
-
-    test('rejects a community table flag that is not a boolean', async () => {
-      const table = await firstTable();
-      const req = {
-        params: {tableId: table.id},
-        body: {name: table.name, isActive: true, reason: 'Umbau', communityTable: 'yes'}
-      } as unknown as Request;
-      const res = createResponse();
-
-      await changeTableStatusRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(400);
-    });
-
-    test('rejects a table change blocked by future reservations with 409', async () => {
-      const table = await firstTable();
-      jest.spyOn(reservationRepository, 'read').mockResolvedValue([{
-        id: 'r1', at: new Date(), email: 'a@example.com', name: 'A', quantity: 2, tables: [{tableId: table.id}]
-      }]);
-      const req = {
-        params: {tableId: table.id},
-        body: {name: table.name, isActive: false, reason: 'Defekt'}
-      } as unknown as Request;
-      const res = createResponse();
-
-      await changeTableStatusRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(409);
-      expect(res.send).toHaveBeenCalledWith('Table change is blocked by future reservations.');
-    });
-
-    test('does not echo the table id in a conflict response', async () => {
-      const table = await firstTable();
-      jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError('<script>alert(1)</script>'));
-      const req = {
-        params: {tableId: table.id},
-        body: {name: 'Bar', isActive: true, reason: 'Renamed'}
-      } as unknown as Request;
-      const res = createResponse();
-
-      await changeTableStatusRoute()(req, res);
-
-      expect(res.send).toHaveBeenCalledWith('Table was changed concurrently. Please retry.');
-    });
-
-    test('rejects a concurrent table change with 409', async () => {
-      const table = await firstTable();
-      jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError(table.id));
-      const req = {
-        params: {tableId: table.id},
-        body: {name: 'Bar', isActive: true, reason: 'Renamed'}
-      } as unknown as Request;
-      const res = createResponse();
-
-      await changeTableStatusRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.status).not.toHaveBeenCalledWith(200);
+      expect(res.send).toHaveBeenCalledWith('Internal server error.');
     });
   });
 
@@ -347,7 +241,7 @@ describe('routes', () => {
       await changeReservationStatusRoute()(statusRequest(id, {status: 'CONFIRMED'}), res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(JSON.parse(jest.mocked(res.send).mock.calls[0][0]).reservation).toMatchObject({id, status: 'CONFIRMED'});
+      expect(sentJson(res).reservation).toMatchObject({id, status: 'CONFIRMED'});
     });
 
     test.each([
@@ -387,7 +281,7 @@ describe('routes', () => {
       await getReservationRoute()({params: {id}} as unknown as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(JSON.parse(jest.mocked(res.send).mock.calls[0][0]).reservation).toMatchObject({id, status: 'PENDING'});
+      expect(sentJson(res).reservation).toMatchObject({id, status: 'PENDING'});
     });
 
     test('reports an unknown reservation lookup with 404', async () => {
@@ -396,77 +290,6 @@ describe('routes', () => {
       await getReservationRoute()({params: {id: 'unknown'}} as unknown as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
-    });
-  });
-
-  describe('reservation task routes', () => {
-    test('lists tasks in range and status', async () => {
-      const table = await firstTable();
-      await taskRepository.create({
-        reservationId: 'reservation-1',
-        tableIds: [table.id],
-        taskType: 'PREPARE_TABLE',
-        reason: 'Prepare table',
-        dueAt: new Date('2030-01-15T12:00:00.000Z'),
-        createdBy: 'system'
-      });
-      const req = createQueryRequest({status: 'OPEN', from: '2030-01-15T11:00:00.000Z', to: '2030-01-15T13:00:00.000Z'});
-      const res = createResponse();
-
-      await getReservationTasksRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(200);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
-      expect(responseBody.tasks).toHaveLength(1);
-      expect(responseBody.tasks[0].taskType).toBe('PREPARE_TABLE');
-    });
-
-    test('completes task', async () => {
-      const table = await firstTable();
-      const task = await taskRepository.create({
-        reservationId: 'reservation-2',
-        tableIds: [table.id],
-        taskType: 'PREPARE_TABLE',
-        reason: 'Prepare table',
-        dueAt: new Date('2030-01-15T12:00:00.000Z'),
-        createdBy: 'system'
-      });
-      const req = {params: {taskId: task.id}} as unknown as Request;
-      const res = createResponse();
-
-      await completeReservationTaskRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(200);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
-      expect(responseBody.task.status).toBe('DONE');
-    });
-
-    test('returns blockedHints when task completion is blocked', async () => {
-      const table = await firstTable();
-      const task = await taskRepository.create({
-        reservationId: 'reservation-3',
-        tableIds: [table.id],
-        taskType: 'PREPARE_TABLE',
-        reason: 'Prepare table',
-        dueAt: new Date('2030-01-15T12:00:00.000Z'),
-        createdBy: 'system'
-      });
-
-      await changeSetupStatus(tableEvents, table, 'STORED');
-
-      const req = {params: {taskId: task.id}} as unknown as Request;
-      const res = createResponse();
-
-      await completeReservationTaskRoute()(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(409);
-      const responseBody = JSON.parse(jest.mocked(res.send).mock.calls[0][0]);
-      expect(responseBody.blockedHints).toEqual([
-        expect.objectContaining({
-          code: 'TABLE_NOT_SET_UP',
-          tableIds: [table.id]
-        })
-      ]);
     });
   });
 });

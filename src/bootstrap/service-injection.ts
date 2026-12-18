@@ -8,6 +8,7 @@ import {
 import {isProduction} from "./environment";
 import {PrismaClient} from "@prisma/client";
 import {createPrismaClient} from "../prisma/client";
+import {Configuration, Default} from "../configuration/configuration";
 
 const reservationRepository = new InMemoryReservationRepository()
 const inMemoryTableEventStore = new InMemoryEventStore();
@@ -59,4 +60,11 @@ export function getTableEventStore(): EventStore {
 
 export function getReservationTaskRepository(): ReservationTaskRepository {
     return isProduction() ? getDatabaseRepositories().tasks : inMemoryReservationTaskRepository;
+}
+
+let configuration: Configuration | undefined;
+
+export function getConfiguration(): Configuration {
+    configuration ??= new Default();
+    return configuration;
 }

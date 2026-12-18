@@ -101,6 +101,13 @@ when the server restarts. Each server process has its own separate data.
   * Partial update of selected fields -> `PATCH`
   * Expected status codes must be visible in tests and documentation.
 
+### Entry point
+
+* `GET /`
+  * Lists all endpoints as links with `rel` and `href`, e.g.
+    `{"rel":"urn:reservation","href":"http://<host>:3000/reservations/{id}"}`.
+  * Path parameters are written as URI templates (`{id}`, `{tableId}`, `{taskId}`).
+
 ### Reservation endpoints
 
 * `POST /reservations`

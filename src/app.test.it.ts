@@ -2,11 +2,10 @@ import request from "supertest";
 import app from "./app";
 import os from "os";
 import * as services from "./bootstrap/service-injection";
-import {getTableEventStore} from "./bootstrap/service-injection";
+import {getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
 import {InMemoryEventStore} from "./table/history/event.repository";
 import {storeTable} from "./table/table.test.fixture";
 import TableInitializationService from "./table/table.initialization.service";
-import {configuration} from "./routes";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
 
 describe('Restaurant', () => {
@@ -15,7 +14,7 @@ describe('Restaurant', () => {
 
   beforeEach(async () => {
     await new TableInitializationService(getTableEventStore())
-        .initializeTables(configuration.tables);
+        .initializeTables(getConfiguration().tables);
   });
 
   test('says Hello World', async () => {
@@ -24,22 +23,46 @@ describe('Restaurant', () => {
       .expect('Content-Type', /json/)
       .expect(200);
     expect(result.body).toStrictEqual({
-      "_links": [
+      "links": [
         {
-          "_href": `http://${host}:3000/reservation`,
-          "_rel": "urn:addReservation",
+          "href": `http://${host}:3000/reservations`,
+          "rel": "urn:addReservation",
         },
         {
-          "_href": `http://${host}:3000/reservations`,
-          "_rel": "urn:reservations",
+          "href": `http://${host}:3000/reservations`,
+          "rel": "urn:reservations",
         },
         {
-          "_href": `http://${host}:3000/reservations/availability`,
-          "_rel": "urn:reservationAvailability",
+          "href": `http://${host}:3000/reservations/availability`,
+          "rel": "urn:reservationAvailability",
         },
         {
-          "_href": `http://${host}:3000/reservations/calendar`,
-          "_rel": "urn:reservationCalendar",
+          "href": `http://${host}:3000/reservations/calendar`,
+          "rel": "urn:reservationCalendar",
+        },
+        {
+          "href": `http://${host}:3000/reservations/{id}`,
+          "rel": "urn:reservation",
+        },
+        {
+          "href": `http://${host}:3000/reservations/{id}/status`,
+          "rel": "urn:changeReservationStatus",
+        },
+        {
+          "href": `http://${host}:3000/tables`,
+          "rel": "urn:tables",
+        },
+        {
+          "href": `http://${host}:3000/tables/{tableId}/status`,
+          "rel": "urn:changeTableStatus",
+        },
+        {
+          "href": `http://${host}:3000/tables/tasks`,
+          "rel": "urn:reservationTasks",
+        },
+        {
+          "href": `http://${host}:3000/tables/tasks/{taskId}/complete`,
+          "rel": "urn:completeReservationTask",
         }
       ]});
   });
@@ -50,7 +73,7 @@ describe('Restaurant', () => {
         .expect('Content-Type', /json/)
         .expect(200)
         .then(res => {
-          expect(res.body._links[0]._rel).toBe("urn:addReservation");
+          expect(res.body.links[0].rel).toBe("urn:addReservation");
         });
   });
 
