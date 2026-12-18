@@ -17,12 +17,14 @@ when the server restarts. Each server process has its own separate data.
 
 ## Table inventory
 
-* Each installation serves one restaurant. Its table inventory is read once at
-  startup from `config/tables.json`, or from the file named by the
-  `TABLE_CONFIG_FILE` environment variable (relative paths are resolved from the
-  working directory). Restart the server after changing the file.
-* The supplied default retains the previous single 10-seat table. Replace it
-  with any mix of table types, for example:
+* Each installation serves one restaurant. On the first start with an empty
+  table history, the inventory is imported from `config/tables.json`, or from
+  the file named by the `TABLE_CONFIG_FILE` environment variable (relative paths
+  are resolved from the working directory). From then on the table history in
+  the database is the single source of truth; later changes to the file have no
+  effect on an existing inventory.
+* The supplied default contains a single 10-seat table. Replace it with any mix
+  of table types before the first start, for example:
 
   ```json
   {
@@ -43,14 +45,16 @@ when the server restarts. Each server process has its own separate data.
   exclusive to one party, while a community table can seat multiple parties up
   to its capacity. The configured minimum applies to each party.
 * For Docker, mount a configuration file into the container and set
-  `TABLE_CONFIG_FILE` to its container path. The file is not stored in the
-  reservations database and changing the image's bundled file is not durable.
-* Existing reservations are not assigned to a persistent table. They are
-  reallocated against the current inventory, preferring the smallest suitable
-  table. Check future reservations before reducing capacities or quantities;
-  an incompatible inventory can cause availability checks to fail. Table
-  combinations, time-dependent minimums, and concurrency-safe booking are not
-  implemented yet.
+  `TABLE_CONFIG_FILE` to its container path before the first start.
+* Every reservation is stored with its assigned tables, preferring the smallest
+  suitable table. Larger parties are seated at several free tables; until the
+  room plan defines which tables can be combined, any free tables are combined
+  and their capacities are added up. Bookings lock the involved tables, so
+  concurrent bookings with overlapping times cannot double-book a table.
+  Time-dependent minimums are not implemented yet.
+* Shape and capacities of a table are fixed once it is created. A table with
+  future reservations can neither be deactivated nor switched between standard
+  and community table.
 * Setup status affects seatability for both availability checks and bookings:
   `SET_UP`, `STORED`, and `UNKNOWN` are seatable; `BROKEN` and `MISSING` are
   excluded. `STORED` and `UNKNOWN` are treated as operationally clarifying
@@ -110,7 +114,7 @@ when the server restarts. Each server process has its own separate data.
       "quantity": 2
     }
     ```
-  * Success: `201` with `{"msg":"Reservation accepted."}`.
+  * Success: `201` with `{"msg":"Reservation accepted.","id":"...","status":"PENDING"}`.
 * `GET /reservations/availability?at=...&quantity=...`
   * Checks if a party can be seated for `at`.
   * Uses query parameters `at` and `quantity`.
@@ -119,8 +123,34 @@ when the server restarts. Each server process has its own separate data.
   * Returns seatable slots as ISO timestamps.
   * Success: `200` with `{"available":["2030-01-15T12:00:00.000Z", ...]}`.
 * `GET /reservations`
-  * Returns existing reservations.
+  * Returns the reservations that occupy a table (`PENDING`, `CONFIRMED`,
+    `SEATED`); completed, cancelled and no-show reservations are not listed.
   * Success: `200` with `{"reservations":[...]}`.
+* `GET /reservations/:id`
+  * Returns one reservation including its `status` and assigned `tables`.
+  * Success: `200` with `{"reservation":{...}}`; unknown id: `404`.
+* `PATCH /reservations/:id/status`
+  * Changes the status of a reservation. Body: `{"status":"CONFIRMED"}`.
+  * Success: `200` with `{"reservation":{...}}`. Missing or unknown status:
+    `400`; unknown id: `404`; a change that is not allowed or a concurrent
+    change of the same reservation: `409`.
+
+### Reservation status
+
+* A new reservation is `PENDING` until it is confirmed.
+* Allowed changes:
+  * `PENDING` -> `CONFIRMED` or `CANCELLED`
+  * `CONFIRMED` -> `SEATED`, `CANCELLED` or `NO_SHOW`
+  * `SEATED` -> `COMPLETED`
+* `PENDING`, `CONFIRMED` and `SEATED` reservations occupy their tables for the
+  planned seating duration. `COMPLETED`, `CANCELLED` and `NO_SHOW` free them
+  immediately, without a cleaning buffer. The occupancy includes the end of the
+  seating duration: a table reserved at 12:00 for 100 minutes is still occupied
+  at 13:40 and free only after that. Availability, calendar, booking,
+  table deactivation and task guards only consider occupying reservations.
+* A `SEATED` reservation does not extend the occupancy: after the planned
+  seating duration its table counts as free, even if the guests are still
+  there. Live occupancy follows with the dashboard.
 
 ### Table endpoints
 
@@ -128,9 +158,10 @@ when the server restarts. Each server process has its own separate data.
   * Lists current table inventory.
   * Success: `200` with `{"tables":[...]}`.
 * `PATCH /tables/:tableId/status`
-  * Updates table display name, active flag, and optional setup status.
+  * Updates table display name, active flag, optional setup status and the
+    optional switch between standard and community table.
   * Required body fields: `name`, `isActive`, `reason`.
-  * Optional body field: `tableStatus`.
+  * Optional body fields: `tableStatus`, `communityTable` (boolean).
   * Example body:
     ```json
     {
@@ -141,6 +172,8 @@ when the server restarts. Each server process has its own separate data.
     }
     ```
   * Success: `200` with `{"table":{...}}`.
+  * `409` when deactivation or the community switch is blocked by future or
+    still running reservations, or when the table was changed concurrently (retry).
 
 ### Reservation task endpoints
 
@@ -159,5 +192,7 @@ when the server restarts. Each server process has its own separate data.
   no longer `UNKNOWN`.
 * `PREPARE_TABLE` tasks can only be completed when referenced tables are
   `SET_UP`.
+* `PREPARE_COMBINATION` tasks can only be completed when all referenced tables
+  are `SET_UP` and not occupied by another reservation.
 * If a guard is violated, the task remains open and the request is rejected.
 

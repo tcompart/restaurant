@@ -2,12 +2,18 @@ import Table from "../table/table";
 import {Seating} from "./seating";
 import MaitreDeSalle from "./maitreDeSalle";
 import {TableView} from "../table/history/table.view.service";
-import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
+import {Reservation, ReservationDTO, ReservationImpl, ReservationStatus, StoredReservation} from "./reservation";
 import {ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
 import {ReservationTaskType} from "../reservationTask/reservationTask";
 import {ReservationRepository} from "./reservation.repository";
 import {Configuration} from "../configuration/configuration";
-import {TableNotAvailableError, TooManyReservationError} from "../error/errorHandling";
+import {
+    ReservationNotFoundError,
+    ReservationStatusChangeError,
+    TableNotAvailableError,
+    TooManyReservationError
+} from "../error/errorHandling";
+import {assertStatusChange} from "./reservation.status";
 
 export default class ReservationService {
     private readonly _repository: ReservationRepository;
@@ -47,7 +53,24 @@ export default class ReservationService {
         );
         return (await this.getMaitreDeSalle()).getAvailableDates(fromDate, toDate, reservations, quantity);
     }
-    async applyReservation(reservation: ReservationImpl): Promise<Identifiable> {
+    async getById(id: string): Promise<StoredReservation> {
+        const reservation = await this._repository.findById(id);
+        if (!reservation) {
+            throw new ReservationNotFoundError(id);
+        }
+        return reservation;
+    }
+
+    async changeStatus(id: string, status: ReservationStatus): Promise<StoredReservation> {
+        const reservation = await this.getById(id);
+        assertStatusChange(reservation.status, status);
+        if (!await this._repository.changeStatus(id, reservation.status, status)) {
+            throw new ReservationStatusChangeError(reservation.status, status);
+        }
+        return {...reservation, status};
+    }
+
+    async applyReservation(reservation: ReservationImpl): Promise<ReservationImpl> {
         const maitreDeSalle = await this.getMaitreDeSalle();
         const reservations = await this._repository.read(reservation.at);
 
@@ -85,7 +108,13 @@ export default class ReservationService {
                 tables: tableIds
             };
         };
-        const ok = await this._repository.reserveAtomically(tableIds, at, decidingFunction);
+        const duration = this.getSeatingDuration().asMilliseconds();
+        const ok = await this._repository.reserveAtomically(
+            tableIds,
+            new Date(at.getTime() - duration),
+            new Date(at.getTime() + duration),
+            decidingFunction
+        );
 
         if (!ok) throw new TableNotAvailableError(`Unable to find table(s) for ${seating.quantity} people at ${at.toISOString()}`);
     }

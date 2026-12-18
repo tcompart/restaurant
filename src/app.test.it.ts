@@ -79,10 +79,27 @@ describe('Restaurant', () => {
       .post('/reservations')
       .send(reservation)
       .expect(201)
-      .expect({
-        msg: "Reservation accepted."
-      });
+      .expect(res => expect(res.body).toEqual({
+        msg: "Reservation accepted.",
+        id: expect.any(String),
+        status: "PENDING"
+      }));
   })
+
+  test('confirms and cancels a reservation through the HTTP API', async () => {
+    const created = await request(app)
+      .post('/reservations')
+      .send({at: "2023-08-30 12:00", email: "status@example.com", name: "Status", quantity: 1})
+      .expect(201);
+    const id = created.body.id;
+
+    await request(app).patch(`/reservations/${id}/status`).send({status: "CONFIRMED"}).expect(200);
+    await request(app).patch(`/reservations/${id}/status`).send({status: "CANCELLED"}).expect(200);
+    await request(app).patch(`/reservations/${id}/status`).send({status: "CONFIRMED"}).expect(409);
+
+    const result = await request(app).get(`/reservations/${id}`).expect(200);
+    expect(result.body.reservation).toMatchObject({id, status: "CANCELLED"});
+  });
 
   test('checks reservation availability through the HTTP API', async () => {
     const at = new Date();

@@ -4,7 +4,7 @@ import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
 import {ReservationController} from "../../src/reservation/reservation.ctlr";
 import {ReservationDTO} from "../../src/reservation/reservation";
-import {BadRequest, TooManyReservationError} from "../../src/error/errorHandling";
+import {BadRequest, ReservationStatusChangeError, TooManyReservationError} from "../../src/error/errorHandling";
 import {TimeOfDay} from "../../src/time/timeOfDay";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {PrismaClient} from "@prisma/client";
@@ -27,6 +27,8 @@ interface ReservationScenario {
     availability?: boolean;
     slots?: Date[];
     concurrentAccepted?: number;
+    reservationId?: string;
+    statusError?: Error;
     db?: {
         repository: DatabaseReservationRepository;
         tableEvents: DatabaseEventRepository;
@@ -108,8 +110,34 @@ Given("there is a regular table for {int} people and one for {int} people",
 
 Given("a reservation for {int} people at {int}:{int}",
     async function (this: World, quantity: number, hours: number, minutes: number) {
-        await state(this).controller.post(reservation(quantity, hours, minutes));
+        const scenario = state(this);
+        scenario.reservationId = (await scenario.controller.post(reservation(quantity, hours, minutes))).id;
     });
+
+When("the reservation passes through {string}", async function (this: World, statuses: string) {
+    const scenario = state(this);
+    assert.ok(scenario.reservationId, "A reservation must be made first");
+    for (const status of statuses.split(",").map(value => value.trim())) {
+        try {
+            await scenario.controller.changeStatus(scenario.reservationId, status);
+        } catch (error) {
+            if (!(error instanceof Error)) throw error;
+            scenario.statusError = error;
+            return;
+        }
+    }
+});
+
+Then("the reservation status is {string}", async function (this: World, status: string) {
+    const scenario = state(this);
+    assert.ok(scenario.reservationId, "A reservation must be made first");
+    const saved = await scenario.controller.getById(scenario.reservationId);
+    assert.equal(saved.status, status);
+});
+
+Then("the status change is rejected", function (this: World) {
+    assert.ok(state(this).statusError instanceof ReservationStatusChangeError, "The status change should have been rejected");
+});
 
 When("another reservation for {int} people at {int}:{int} is requested",
     async function (this: World, quantity: number, hours: number, minutes: number) {

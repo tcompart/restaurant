@@ -132,6 +132,39 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 - Aggregierte Visualisierung der Auslastung über den Tagesverlauf.
 - Öffentliche oder interne Statusanzeige (z. B. für Kantinen/Großgastronomie: „Aktuelle Auslastung: 65 % – geringe Wartezeit“).
 
+#### Fachliche Regeln für Raumplan und Tischkombinationen
+
+- **Physische Eigenschaften sind unveränderlich:** Form, Kapazitäten, Breite, Tiefe und Höhe eines Tisches werden beim Anlegen festgelegt. Bestehende Tische erhalten für die neuen Maße Standardwerte je Form.
+- **Position ist veränderlich:** Tische werden verschoben und gedreht. Zone, Position und Drehung werden als Ereignis in der Tisch-Historie festgehalten. Positionen werden in Zentimetern im Raum gespeichert, nicht in Pixeln.
+- **Zonen** (z. B. Innenraum, Terrasse) sind eigene Objekte mit eigener Historie, zunächst als Rechtecke.
+- **Kombinierbarkeit:** Nur eckige Tische sind kombinierbar, runde nicht. Kombinierte Tische müssen die gleiche Höhe haben. Der Editor schlägt benachbarte Tische als Kombination vor; kombinierbar sind nur die vom Betreiber bestätigten Kombinationen.
+- **Kapazität einer Kombination:** Sie ist nicht die Summe der Einzelkapazitäten, weil an den zusammengeschobenen Kanten Stühle wegfallen. Jede Kombination hat deshalb eine eigene Kapazität; der Editor schlägt einen Wert vor, der Betreiber bestätigt ihn.
+- **Bis dahin:** Die Allokation kombiniert derzeit beliebige freie Tische und rechnet mit der Summe ihrer Kapazitäten. Beides wird mit dem Raumplan durch die bestätigten Kombinationen ersetzt.
+
+#### Frontend
+
+- Das Frontend liegt im selben Repository unter `web/` (Monorepo) mit eigener `package.json`, eigener Pipeline und eigenem Deployment. Das Backend bleibt im Repository-Root.
+- Technologie: React mit Next.js, nach Möglichkeit als statischer Export.
+- Der Raumplan wird als SVG gezeichnet; Tische sind eigene Elemente, die sich anklicken, verschieben und per Tastatur bedienen lassen. Dieselbe Ansicht dient später für Belegungsstatus, Editor und Heatmap.
+- Backend und Frontend teilen einen API-Vertrag (OpenAPI). Das Frontend erzeugt daraus seine Typen, das Backend prüft seine Antworten dagegen.
+
+#### Umsetzungsplan
+
+Die Schritte werden einzeln ausgeliefert, jeweils mit einem BDD-Szenario als Systemtest zu Beginn.
+
+1. **Status und Stornierung von Reservierungen** (Backend).
+   - **Erreicht:** Eine neue Reservierung ist unbestätigt (`PENDING`) und durchläuft dann bestätigt (`CONFIRMED`), platziert (`SEATED`) und abgeschlossen (`COMPLETED`); storniert (`CANCELLED`) ist aus unbestätigt und bestätigt möglich, nicht erschienen (`NO_SHOW`) aus bestätigt. Andere Übergänge werden abgelehnt (`409`). Unbestätigte, bestätigte und platzierte Reservierungen belegen ihren Tisch; die übrigen geben ihn sofort frei, ohne Reinigungspuffer. Die Belegung schließt das Ende der Sitzdauer ein: Bei 100 Minuten ist ein Tisch nach einer Reservierung um 12:00 auch um 13:40 noch belegt und erst danach wieder frei, damit sich zwei Belegungen nie berühren. Verfügbarkeit, Kalender, Buchung, Deaktivierung, Wechsel zum Gemeinschaftstisch und Aufgaben berücksichtigen nur belegende Reservierungen. Reservierungen, die zum Prüfzeitpunkt noch laufen, blockieren die Deaktivierung und den Wechsel zum Gemeinschaftstisch ebenso wie künftige. Bestehende Reservierungen wurden als bestätigt übernommen. Neue Endpunkte: `GET /reservations/{id}` und `PATCH /reservations/{id}/status`; `POST /reservations` liefert ID und Status der neuen Reservierung.
+   - **Offen:** Unbestätigte Reservierungen verfallen noch nicht automatisch. Die Bestätigung durch den Gast (Link in der E-Mail) folgt mit der Bestätigung per E-Mail. Offene Aufgaben einer stornierten Reservierung bleiben bestehen. `GET /reservations` listet nur belegende Reservierungen; stornierte werden für das Dashboard gesondert abrufbar.
+   - **Bewusst später:** Eine platzierte Reservierung (`SEATED`) belegt ihren Tisch nur für die geplante Sitzdauer, nicht bis zum Abschluss. Bleiben Gäste länger, gilt der Tisch danach als frei und kann erneut gebucht werden. Die tatsächliche Belegung kommt mit der Live-Auslastung (1.3 C) und dem Dashboard.
+2. **Raumplan im Backend:** Zonen, Maße, Position, Kombinationen und `GET /zones/layout`.
+3. **Frontend-Grundgerüst** mit eigener Pipeline und einem Raumplan, der zunächst nur anzeigt.
+4. **Raumplan-Editor:** Tische verschieben, Kombinationen bestätigen. Die Allokation nutzt danach nur noch bestätigte Kombinationen.
+   Ideen für das Dashboard (Schritt 5):
+   - **Abschluss durch das Personal:** Haben die Gäste bezahlt und den Tisch verlassen, markiert das Personal die Reservierung als abgeschlossen (`COMPLETED`). Erst damit ist der Tisch tatsächlich frei.
+   - **Metriken zur Sitzdauer:** Mit den Zeitpunkten der Statuswechsel (platziert, abgeschlossen) lässt sich die tatsächliche Belegung mit der geplanten Sitzdauer vergleichen und die Sitzdauer anpassen. Dafür müssen die Statuswechsel mit Zeitpunkt gespeichert werden, etwa als Historie.
+   - **Ausweichtische:** Bis zu zwei Tische bleiben frei, damit eine Gruppe ausweichen kann, wenn ihr Tisch noch belegt ist. Offen ist, welche Größen zurückgehalten werden und ab wann sie für normale Buchungen freigegeben werden, etwa kurz vor dem Zeitpunkt.
+5. **Zeitfenster und Reinigungspuffer, Anmeldung für das Personal, Buchung für Gäste, Dashboard, Auslastung und Bestätigung per E-Mail.** SMS und Kreditkarten-Vorautorisierung folgen in einer späteren Phase.
+
 ### 1.4 Technische Anforderungen & Datenmodell
 
 #### Entitäten & Schemavorschlag

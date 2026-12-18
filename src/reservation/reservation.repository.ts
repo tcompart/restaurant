@@ -1,4 +1,12 @@
-import {Identifiable, Reservation, ReservationDTO, ReservationImpl} from "./reservation";
+import {
+    Identifiable,
+    Reservation,
+    ReservationDTO,
+    ReservationImpl,
+    ReservationStatus,
+    StoredReservation
+} from "./reservation";
+import {OCCUPYING_STATUSES, occupiesTable} from "./reservation.status";
 import crypto, {randomUUID} from "node:crypto";
 import {BadRequest, UnexpectedError} from "../error/errorHandling";
 import {Prisma, PrismaClient} from "@prisma/client";
@@ -7,7 +15,7 @@ import {createPrismaClient} from "../prisma/client";
 export interface ReservationRepository {
     create(reservation: Reservation): Promise<Identifiable>
 
-    reserveAtomically(tableIds: {tableId: string}[], at: Date, decide: (existing: Reservation[]) => Reservation | null): Promise<boolean>;
+    reserveAtomically(tableIds: {tableId: string}[], from: Date, to: Date, decide: (existing: Reservation[]) => Reservation | null): Promise<boolean>;
 
     read(at: Date): Promise<Reservation[]>;
 
@@ -15,6 +23,10 @@ export interface ReservationRepository {
     read(min: Date, max: Date): Promise<Reservation[]>;
 
     delete(id: string): Promise<Identifiable | null>;
+
+    findById(id: string): Promise<StoredReservation | null>;
+
+    changeStatus(id: string, from: ReservationStatus, to: ReservationStatus): Promise<boolean>;
 }
 
 export class InMemoryReservationRepository extends Array<ReservationImpl> implements ReservationRepository {
@@ -30,9 +42,22 @@ export class InMemoryReservationRepository extends Array<ReservationImpl> implem
             if (at.getTime() > max.getTime()) {
                 throw new BadRequest("Start date is after end date.", "400");
             }
-            return this.filter(r => r.at >= at && r.at <= max);
+            return this.filter(r => occupiesTable(r.status) && r.at >= at && r.at <= max);
         }
-        return this.filter(r => new Date(r.at).toDateString() === at.toDateString());
+        return this.filter(r => occupiesTable(r.status) && new Date(r.at).toDateString() === at.toDateString());
+    }
+
+    async findById(id: string): Promise<StoredReservation | null> {
+        return this.find(r => r.id === id) ?? null;
+    }
+
+    async changeStatus(id: string, from: ReservationStatus, to: ReservationStatus): Promise<boolean> {
+        const reservation = this.find(r => r.id === id && r.status === from);
+        if (!reservation) {
+            return false;
+        }
+        reservation.status = to;
+        return true;
     }
 
     getById(id: string): Reservation | null {
@@ -55,9 +80,9 @@ export class InMemoryReservationRepository extends Array<ReservationImpl> implem
 
     reserveAtomically(tableIds: {
         tableId: string
-    }[], at: Date, decide: (existing: Reservation[]) => (Reservation | null)): Promise<boolean> {
+    }[], from: Date, to: Date, decide: (existing: Reservation[]) => (Reservation | null)): Promise<boolean> {
         const existing = this.filter(
-            r => r.tables && r.tables.some(t => tableIds.map(t => t.tableId).includes(t.tableId)) && r.at.getTime() === at.getTime()
+            r => occupiesTable(r.status) && r.tables && r.tables.some(t => tableIds.map(t => t.tableId).includes(t.tableId)) && r.at >= from && r.at <= to
         ).map(r => new ReservationDTO(r.at.toISOString(), r.email, r.name, r.quantity, r.tables));
         const reservation = decide(existing);
         if (!reservation) return Promise.resolve(false);
@@ -108,7 +133,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
 
     async reserveAtomically(tableIds: {
         tableId: string
-    }[], at: Date, decide: (existing: Reservation[]) => Reservation | null) {
+    }[], from: Date, to: Date, decide: (existing: Reservation[]) => Reservation | null) {
         return this.prisma.$transaction(async tx => {
             const tableIdValues = tableIds.map(t => t.tableId);
             // noinspection SqlResolve
@@ -119,7 +144,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
             );
 
             const existing = (await tx.reservation.findMany({
-                where: {at, tables: {some: {tableId: {in: tableIdValues}}}},
+                where: {at: {gte: from, lte: to}, status: {in: [...OCCUPYING_STATUSES]}, tables: {some: {tableId: {in: tableIdValues}}}},
                 include: {tables: true},
             })).map(this.toReservationWithTableLinks);
 
@@ -156,10 +181,21 @@ export class DatabaseReservationRepository implements ReservationRepository {
                 at: {
                     lte: end,
                     gte: start
-                }
+                },
+                status: {in: [...OCCUPYING_STATUSES]}
             },
             include: {tables: true},
         })).map(this.toReservationWithTableLinks)
+    }
+
+    async findById(id: string): Promise<StoredReservation | null> {
+        const row = await this.prisma.reservation.findUnique({where: {id}, include: {tables: true}});
+        return row ? this.toReservationWithTableLinks(row) : null;
+    }
+
+    async changeStatus(id: string, from: ReservationStatus, to: ReservationStatus): Promise<boolean> {
+        const {count} = await this.prisma.reservation.updateMany({where: {id, status: from}, data: {status: to}});
+        return count === 1;
     }
 
     async deleteAll(): Promise<number | null> {
@@ -190,8 +226,9 @@ export class DatabaseReservationRepository implements ReservationRepository {
         email: string;
         name: string;
         quantity: number;
+        status: ReservationStatus;
         tables?: { tableId: string }[];
-    }): Reservation {
+    }): StoredReservation {
         return {
             id: row.id,
             at: row.at,
@@ -199,6 +236,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
             email: row.email,
             name: row.name,
             quantity: row.quantity,
+            status: row.status,
             tables: row.tables?.map(table => ({tableId: table.tableId})) ?? [],
         };
     }

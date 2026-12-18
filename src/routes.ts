@@ -28,7 +28,7 @@ export function getTableController(
     tableEvents = getTableEventStore(),
     reservationRepo = getReservationRepository()
 ) {
-    return new TableController(tableEvents, reservationRepo);
+    return new TableController(tableEvents, reservationRepo, configuration.seatingDuration);
 }
 
 export function getReservationTaskController(
@@ -42,12 +42,45 @@ export function getReservationTaskController(
 export function createReservationRoute() {
     return async (req: Request, res: Response) => {
         try {
-            await getReservationController().post(req.body);
+            const {id, status} = await getReservationController().post(req.body);
             res.setHeader('Content-Type', 'application/json;charset=utf-8');
             res.status(201);
-            res.send(JSON.stringify({
-                "msg": "Reservation accepted."
-            }));
+            res.send(JSON.stringify({msg: "Reservation accepted.", id, status}));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+}
+
+export function getReservationRoute() {
+    return async (req: Request, res: Response) => {
+        const {id} = req.params;
+        if (typeof id !== "string") {
+            return new ErrorHandling(res).onRejected(new BadRequest("Invalid reservation request", "400"));
+        }
+        try {
+            const reservation = await getReservationController().getById(id);
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(200);
+            res.send(JSON.stringify({reservation}));
+        } catch (error) {
+            return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
+        }
+    };
+}
+
+export function changeReservationStatusRoute() {
+    return async (req: Request, res: Response) => {
+        const {id} = req.params;
+        const {status} = req.body ?? {};
+        if (typeof id !== "string" || typeof status !== "string") {
+            return new ErrorHandling(res).onRejected(new BadRequest("Invalid reservation status request", "400"));
+        }
+        try {
+            const reservation = await getReservationController().changeStatus(id, status);
+            res.setHeader('Content-Type', 'application/json;charset=utf-8');
+            res.status(200);
+            res.send(JSON.stringify({reservation}));
         } catch (error) {
             return new ErrorHandling(res).onRejected(error instanceof Error ? error : new Error(String(error)));
         }

@@ -5,6 +5,8 @@ export type ReservationTableLink = {
     tableId: string;
 };
 
+export type ReservationStatus = "PENDING" | "CONFIRMED" | "SEATED" | "COMPLETED" | "CANCELLED" | "NO_SHOW";
+
 export interface Reservation {
     id?: string;
     at: Date | string;
@@ -13,7 +15,13 @@ export interface Reservation {
     name: string;
     quantity: number;
     tables?: ReservationTableLink[] | null;
+    status?: ReservationStatus;
 }
+
+export type StoredReservation = Reservation & {
+    id: string;
+    status: ReservationStatus;
+};
 
 export class Identifiable {
     id: string;
@@ -30,6 +38,7 @@ export class ReservationImpl extends Identifiable implements Reservation {
     name: string;
     quantity: number;
     tables: ReservationTableLink[] | null
+    status: ReservationStatus = "PENDING";
 
     constructor(at: Date | string, email: string, name: string | null, quantity: number, tables: ReservationTableLink[] | null = null) {
         super(crypto.randomUUID());

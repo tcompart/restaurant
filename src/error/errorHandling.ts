@@ -66,33 +66,18 @@ export class ReservationTaskBlockedError extends Error {
 }
 
 
-export class ErrorHandling {
-    private readonly _resp: Response;
-
-    constructor(resp: Response) {
-        this._resp = resp;
+export class ReservationNotFoundError extends BaseError {
+    constructor(id: string) {
+        super(`Reservation ${id} not found`);
+        this.name = "ReservationNotFoundError";
     }
+}
 
-    onRejected = (e: Error) => {
-        if (e instanceof BadRequest) {
-            console.error("BadRequest was catched: ", e);
-            this._resp.status(400);
-            this._resp.send('Bad request.');
-        } else if (e instanceof TooManyReservationError) {
-            console.error("TooManyReservationError was catched: ", e);
-            this._resp.status(409);
-            this._resp.send('Too many reservations. Conflict.');
-        } else if (e instanceof TableConcurrencyError) {
-            this._resp.status(409);
-            this._resp.send('Table was changed concurrently. Please retry.');
-        } else if (e instanceof TableChangeBlockedError) {
-            this._resp.status(409);
-            this._resp.send('Table change is blocked by future reservations.');
-        } else {
-            this._resp.status(500);
-            this._resp.send('Internal server error.');
-        }
-    };
+export class ReservationStatusChangeError extends BaseError {
+    constructor(from: string, to: string) {
+        super(`Reservation status cannot change from ${from} to ${to}`);
+        this.name = "ReservationStatusChangeError";
+    }
 }
 
 export class TableConcurrencyError extends BaseError {
@@ -111,4 +96,31 @@ export class TableChangeBlockedError extends BaseError {
 
     message: string;
     name: string;
+}
+
+type ErrorResponse = [errorType: abstract new (...args: never[]) => Error, status: number, message: string];
+
+const ERROR_RESPONSES: ReadonlyArray<ErrorResponse> = [
+    [BadRequest, 400, 'Bad request.'],
+    [ReservationNotFoundError, 404, 'Reservation not found.'],
+    [TooManyReservationError, 409, 'Too many reservations. Conflict.'],
+    [ReservationStatusChangeError, 409, 'Reservation status cannot be changed this way.'],
+    [TableConcurrencyError, 409, 'Table was changed concurrently. Please retry.'],
+    [TableChangeBlockedError, 409, 'Table change is blocked by future reservations.']
+];
+
+export class ErrorHandling {
+    private readonly _resp: Response;
+
+    constructor(resp: Response) {
+        this._resp = resp;
+    }
+
+    onRejected = (e: Error) => {
+        console.error(`${e.name} was caught: `, e);
+        const [, status, message] = ERROR_RESPONSES.find(([errorType]) => e instanceof errorType)
+            ?? [Error, 500, 'Internal server error.'];
+        this._resp.status(status);
+        this._resp.send(message);
+    };
 }

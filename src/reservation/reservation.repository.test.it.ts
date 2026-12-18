@@ -72,7 +72,7 @@ describe("DatabaseReservationRepository integration", () => {
         await repository.create(new ReservationDTO(at.toISOString(), "other-table@example.com", "OtherTable", 2, [{tableId: tableB.id}]));
 
         let seenExisting = 0;
-        const reserved = await repository.reserveAtomically([{tableId: tableA.id}], at, existing => {
+        const reserved = await repository.reserveAtomically([{tableId: tableA.id}], at, at, existing => {
             seenExisting = existing.length;
             return null;
         });
@@ -88,7 +88,7 @@ describe("DatabaseReservationRepository integration", () => {
         const table = await createTable("C");
         const at = new Date("2030-03-11T19:00:00.000Z");
 
-        const reserved = await repository.reserveAtomically([{tableId: table.id}], at, () => {
+        const reserved = await repository.reserveAtomically([{tableId: table.id}], at, at, () => {
             return {
                 at,
                 email: "new@example.com",
@@ -133,5 +133,31 @@ describe("DatabaseReservationRepository integration", () => {
         expect(deleted?.id).toBe(created.id);
         await expect(repository.read(new Date("2030-03-15T00:00:00.000Z"), new Date("2030-03-15T23:59:59.999Z"))).resolves.toHaveLength(0);
     });
-});
 
+    test("a new reservation is pending and changes its status only from the expected one", async () => {
+        const table = await createTable("S1");
+        const created = await repository.create(new ReservationDTO("2030-04-01T12:00:00.000Z", "s@example.com", "S", 2, [{tableId: table.id}]));
+
+        await expect(repository.findById(created.id)).resolves.toMatchObject({status: "PENDING", tables: [{tableId: table.id}]});
+        await expect(repository.changeStatus(created.id, "PENDING", "CONFIRMED")).resolves.toBe(true);
+        await expect(repository.changeStatus(created.id, "PENDING", "CANCELLED")).resolves.toBe(false);
+        await expect(repository.findById(created.id)).resolves.toMatchObject({status: "CONFIRMED"});
+    });
+
+    test("reads and reserves only against reservations that occupy a table", async () => {
+        const table = await createTable("S2");
+        const at = new Date("2030-04-02T12:00:00.000Z");
+        const cancelled = await repository.create(new ReservationDTO(at.toISOString(), "c@example.com", "Cancelled", 2, [{tableId: table.id}]));
+        await repository.create(new ReservationDTO(at.toISOString(), "k@example.com", "Kept", 2, [{tableId: table.id}]));
+        await repository.changeStatus(cancelled.id, "PENDING", "CANCELLED");
+
+        await expect(repository.read(at)).resolves.toEqual([expect.objectContaining({name: "Kept"})]);
+
+        let seen: string[] = [];
+        await repository.reserveAtomically([{tableId: table.id}], at, at, existing => {
+            seen = existing.map(reservation => reservation.name);
+            return null;
+        });
+        expect(seen).toEqual(["Kept"]);
+    });
+});

@@ -1,0 +1,127 @@
+import {After, Before, Given, Then, When, World} from "@cucumber/cucumber";
+import {strict as assert} from "node:assert";
+import request from "supertest";
+import {PrismaClient} from "@prisma/client";
+import app from "../../src/app";
+import {closeDatabaseConnections} from "../../src/bootstrap/service-injection";
+import {createPrismaClient} from "../../src/prisma/client";
+import {DatabaseEventRepository} from "../../src/table/history/event.repository";
+import {deleteAllTables, saveTable} from "../../src/table/table.test.fixture";
+import {TableDto} from "../../src/table/table";
+
+type Booking = { status: number; id?: string };
+
+type ApiScenario = {
+    prisma: PrismaClient;
+    previousNodeEnv?: string;
+    bookings: Map<string, Booking>;
+    calendar: string[];
+    statusChanges: number[];
+};
+
+const scenarios = new WeakMap<World, ApiScenario>();
+
+function state(world: World): ApiScenario {
+    const scenario = scenarios.get(world);
+    assert.ok(scenario, "The API scenario must be initialized first");
+    return scenario;
+}
+
+function atTime(hours: number, minutes: number): string {
+    return new Date(2030, 0, 15, hours, minutes, 0, 0).toISOString();
+}
+
+function reservationIdOf(world: World, guest: string): string {
+    const id = state(world).bookings.get(guest)?.id;
+    assert.ok(id, `${guest} must have an accepted booking`);
+    return id;
+}
+
+Before({tags: "@api"}, async function (this: World) {
+    const prisma = createPrismaClient();
+    scenarios.set(this, {prisma, previousNodeEnv: process.env.NODE_ENV, bookings: new Map(), calendar: [], statusChanges: []});
+    process.env.NODE_ENV = "PROD";
+    await prisma.reservation.deleteMany();
+    await deleteAllTables(prisma);
+});
+
+After({tags: "@api"}, async function (this: World) {
+    const scenario = state(this);
+    process.env.NODE_ENV = scenario.previousNodeEnv;
+    await closeDatabaseConnections();
+    await scenario.prisma.$disconnect();
+});
+
+Given("the database contains only a {word} table for {int} people", async function (this: World, kind: string, capacity: number) {
+    await saveTable(new DatabaseEventRepository(state(this).prisma), new TableDto({
+        minCapacity: 1,
+        maxCapacity: capacity,
+        name: `API ${kind}`,
+        communityTable: kind === "communal",
+        shape: "square",
+        isActive: true,
+        setupStatus: "SET_UP"
+    }));
+});
+
+When("{word} books a table for {int} people at {int}:{int} through the API",
+    async function (this: World, guest: string, quantity: number, hours: number, minutes: number) {
+        const response = await request(app)
+            .post("/reservations")
+            .send({at: atTime(hours, minutes), email: `${guest.toLowerCase()}@example.com`, name: guest, quantity});
+        state(this).bookings.set(guest, {status: response.status, id: response.body.id});
+    });
+
+Then("the booking of {word} is accepted", function (this: World, guest: string) {
+    assert.equal(state(this).bookings.get(guest)?.status, 201);
+});
+
+Then("the booking of {word} is rejected", function (this: World, guest: string) {
+    assert.equal(state(this).bookings.get(guest)?.status, 409);
+});
+
+When("{word} cancels the reservation through the API", async function (this: World, guest: string) {
+    await request(app)
+        .patch(`/reservations/${reservationIdOf(this, guest)}/status`)
+        .send({status: "CANCELLED"})
+        .expect(200);
+});
+
+When("the calendar for {int} people from {int}:{int} to {int}:{int} is requested through the API",
+    async function (this: World, quantity: number, fromHours: number, fromMinutes: number, toHours: number, toMinutes: number) {
+        const response = await request(app)
+            .get("/reservations/calendar")
+            .query({from: atTime(fromHours, fromMinutes), to: atTime(toHours, toMinutes), quantity})
+            .expect(200);
+        state(this).calendar = response.body.available;
+    });
+
+Then("the API calendar contains {int}:{int}", function (this: World, hours: number, minutes: number) {
+    assert.ok(state(this).calendar.includes(atTime(hours, minutes)), `calendar: ${state(this).calendar.join(", ")}`);
+});
+
+Then("the database shows the reservation of {word} as {string}", async function (this: World, guest: string, status: string) {
+    const reservation = await state(this).prisma.reservation.findUnique({where: {id: reservationIdOf(this, guest)}});
+    assert.equal(reservation?.status, status);
+});
+
+Then("{word} and {word} are assigned to the same table in the database", async function (this: World, first: string, second: string) {
+    const links = await state(this).prisma.reservationTable.findMany({
+        where: {reservationId: {in: [reservationIdOf(this, first), reservationIdOf(this, second)]}}
+    });
+    assert.equal(links.length, 2);
+    assert.equal(new Set(links.map(link => link.tableId)).size, 1);
+});
+
+When("the reservation of {word} is confirmed twice at the same time through the API", async function (this: World, guest: string) {
+    const path = `/reservations/${reservationIdOf(this, guest)}/status`;
+    const responses = await Promise.all([
+        request(app).patch(path).send({status: "CONFIRMED"}),
+        request(app).patch(path).send({status: "CONFIRMED"})
+    ]);
+    state(this).statusChanges = responses.map(response => response.status);
+});
+
+Then("exactly one of the status changes is accepted", function (this: World) {
+    assert.deepEqual([...state(this).statusChanges].sort((a, b) => a - b), [200, 409]);
+});

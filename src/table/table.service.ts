@@ -13,6 +13,8 @@ import {EventStore} from "./history/event.repository";
 import {ReservationRepository} from "../reservation/reservation.repository";
 import {TableChangeBlockedError} from "../error/errorHandling";
 import {TableView} from "./history/table.view.service";
+import {Duration} from "dayjs/plugin/duration";
+import {DEFAULT_SEATING_DURATION} from "../configuration/configuration";
 
 export type DeactivationPreviewItem = {
     reservationId?: string;
@@ -105,7 +107,8 @@ export default class TableService {
     constructor(
         private readonly eventStore: EventStore,
         private readonly tableView: TableView,
-        private readonly reservationRepository?: ReservationRepository
+        private readonly reservationRepository?: ReservationRepository,
+        private readonly seatingDuration: Duration = DEFAULT_SEATING_DURATION
     ) {}
 
     async createTable(table: Table, createdBy = SYSTEM): Promise<Table> {
@@ -144,8 +147,9 @@ export default class TableService {
         }
 
         // MVP horizon: enough for operational planning without introducing pagination yet.
+        const inProgressSince = new Date(from.getTime() - this.seatingDuration.asMilliseconds());
         const lookAhead = new Date(from.getTime() + 1000 * 60 * 60 * 24 * 365);
-        const reservations = await this.reservationRepository.read(from, lookAhead);
+        const reservations = await this.reservationRepository.read(inProgressSince, lookAhead);
         const affectedReservations = reservations
             .filter(reservation => (reservation.tables ?? []).some(link => link.tableId === tableId))
             .map(reservation => ({

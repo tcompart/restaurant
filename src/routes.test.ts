@@ -1,10 +1,12 @@
 import {Request, Response} from 'express';
 import {
+  changeReservationStatusRoute,
   changeTableStatusRoute,
   completeReservationTaskRoute,
   createAvailabilityRoute,
   createCalendarRoute,
   createReservationRoute,
+  getReservationRoute,
   getReservationTasksRoute,
   getTablesRoute,
 } from "./routes";
@@ -14,6 +16,7 @@ import {changeSetupStatus, storeTable} from "./table/table.test.fixture";
 import * as services from "./bootstrap/service-injection";
 import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
+import {ReservationDTO} from "./reservation/reservation";
 import {TableConcurrencyError} from "./error/errorHandling";
 
 function createResponse(): Response {
@@ -72,7 +75,11 @@ describe('routes', () => {
       await createReservationRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(201);
-      expect(res.send).toHaveBeenCalledWith(JSON.stringify({msg: 'Reservation accepted.'}));
+      expect(JSON.parse(jest.mocked(res.send).mock.calls[0][0])).toEqual({
+        msg: 'Reservation accepted.',
+        id: expect.any(String),
+        status: 'PENDING'
+      });
     });
 
     test('rejects a reservation without a date', async () => {
@@ -324,6 +331,71 @@ describe('routes', () => {
       await changeTableStatusRoute()(req, res);
 
       expect(res.status).toHaveBeenCalledWith(409);
+    });
+  });
+
+  describe('reservation status routes', () => {
+    const createReservation = async () =>
+      (await reservationRepository.create(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), 'g@example.com', 'Guest', 2))).id;
+
+    const statusRequest = (id: string, body: unknown) => ({params: {id}, body} as unknown as Request);
+
+    test('changes the status of a reservation', async () => {
+      const id = await createReservation();
+      const res = createResponse();
+
+      await changeReservationStatusRoute()(statusRequest(id, {status: 'CONFIRMED'}), res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(JSON.parse(jest.mocked(res.send).mock.calls[0][0]).reservation).toMatchObject({id, status: 'CONFIRMED'});
+    });
+
+    test.each([
+      ['a missing status', {}],
+      ['an unknown status', {status: 'DONE'}]
+    ])('rejects %s with 400', async (_, body) => {
+      const id = await createReservation();
+      const res = createResponse();
+
+      await changeReservationStatusRoute()(statusRequest(id, body), res);
+
+      expect(res.status).toHaveBeenCalledWith(400);
+    });
+
+    test('rejects a status change that is not allowed with 409', async () => {
+      const id = await createReservation();
+      const res = createResponse();
+
+      await changeReservationStatusRoute()(statusRequest(id, {status: 'COMPLETED'}), res);
+
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.send).toHaveBeenCalledWith('Reservation status cannot be changed this way.');
+    });
+
+    test('reports an unknown reservation with 404', async () => {
+      const res = createResponse();
+
+      await changeReservationStatusRoute()(statusRequest('unknown', {status: 'CONFIRMED'}), res);
+
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
+    test('returns a reservation with its status', async () => {
+      const id = await createReservation();
+      const res = createResponse();
+
+      await getReservationRoute()({params: {id}} as unknown as Request, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(JSON.parse(jest.mocked(res.send).mock.calls[0][0]).reservation).toMatchObject({id, status: 'PENDING'});
+    });
+
+    test('reports an unknown reservation lookup with 404', async () => {
+      const res = createResponse();
+
+      await getReservationRoute()({params: {id: 'unknown'}} as unknown as Request, res);
+
+      expect(res.status).toHaveBeenCalledWith(404);
     });
   });
 

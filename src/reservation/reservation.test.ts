@@ -257,4 +257,21 @@ describe('reservation', () => {
             expect(reservation.name).toBe("");
         });
     });
+
+    describe('status', () => {
+        test('rejects an unknown status as bad request', async () => {
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
+            const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someEmail, someName, 2));
+
+            await expect(controller.changeStatus(id, 'DONE')).rejects.toBeInstanceOf(BadRequest);
+        });
+
+        test('changes the status of a reservation', async () => {
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
+            const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someEmail, someName, 2));
+
+            await expect(controller.changeStatus(id, 'CANCELLED')).resolves.toMatchObject({id, status: 'CANCELLED'});
+            await expect(controller.getById(id)).resolves.toMatchObject({status: 'CANCELLED'});
+        });
+    });
 });
