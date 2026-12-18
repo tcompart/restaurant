@@ -36,10 +36,16 @@ let shuttingDown = false;
 app.get('/', (_req: any, res: any) => {
   res.setHeader('Content-Type', 'application/json;charset=utf-8');
   res.send(new ResponseBody([
-      new Link("urn:addReservation", new URL(host + "/reservations")),
-      new Link("urn:reservations", new URL(host + "/reservations")),
-      new Link("urn:reservationAvailability", new URL(host + "/reservations/availability")),
-      new Link("urn:reservationCalendar", new URL(host + "/reservations/calendar"))
+      new Link("urn:addReservation", host + "/reservations"),
+      new Link("urn:reservations", host + "/reservations"),
+      new Link("urn:reservationAvailability", host + "/reservations/availability"),
+      new Link("urn:reservationCalendar", host + "/reservations/calendar"),
+      new Link("urn:reservation", host + "/reservations/{id}"),
+      new Link("urn:changeReservationStatus", host + "/reservations/{id}/status"),
+      new Link("urn:tables", host + "/tables"),
+      new Link("urn:changeTableStatus", host + "/tables/{tableId}/status"),
+      new Link("urn:reservationTasks", host + "/tables/tasks"),
+      new Link("urn:completeReservationTask", host + "/tables/tasks/{taskId}/complete")
   ]));
 })
 

@@ -39,6 +39,30 @@ describe('Restaurant', () => {
         {
           "href": `http://${host}:3000/reservations/calendar`,
           "rel": "urn:reservationCalendar",
+        },
+        {
+          "href": `http://${host}:3000/reservations/{id}`,
+          "rel": "urn:reservation",
+        },
+        {
+          "href": `http://${host}:3000/reservations/{id}/status`,
+          "rel": "urn:changeReservationStatus",
+        },
+        {
+          "href": `http://${host}:3000/tables`,
+          "rel": "urn:tables",
+        },
+        {
+          "href": `http://${host}:3000/tables/{tableId}/status`,
+          "rel": "urn:changeTableStatus",
+        },
+        {
+          "href": `http://${host}:3000/tables/tasks`,
+          "rel": "urn:reservationTasks",
+        },
+        {
+          "href": `http://${host}:3000/tables/tasks/{taskId}/complete`,
+          "rel": "urn:completeReservationTask",
         }
       ]});
   });

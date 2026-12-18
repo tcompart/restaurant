@@ -12,7 +12,7 @@ export function sendError(res: Response, error: unknown) {
 }
 
 export class Link {
-    constructor(readonly rel: string, readonly href: URL) {
+    constructor(readonly rel: string, readonly href: string) {
     }
 }
 
