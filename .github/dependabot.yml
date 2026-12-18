@@ -6,6 +6,10 @@ updates:
     schedule:
       interval: "weekly"
   - package-ecosystem: npm
-    directory: "/src"
+    directory: "/restaurant-app"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: npm
+    directory: "/restaurant-web"
     schedule:
       interval: "weekly"

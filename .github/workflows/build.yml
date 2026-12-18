@@ -23,20 +23,26 @@ jobs:
         with:
           node-version: '24'
           cache: 'npm'
+          cache-dependency-path: restaurant-app/package-lock.json
 
       - name: Install dependencies
+        working-directory: restaurant-app
         run: npm ci --ignore-scripts
 
       - name: Run BDD scenarios (incl. @database)
+        working-directory: restaurant-app
         run: npm run test:bdd:docker
 
       - name: Run tests
+        working-directory: restaurant-app
         run: npm test
 
 
       - name: SonarCloud Scan
         uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16
         if: ${{ github.actor != 'dependabot[bot]' }}
+        with:
+          projectBaseDir: restaurant-app
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

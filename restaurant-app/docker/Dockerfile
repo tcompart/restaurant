@@ -26,8 +26,8 @@ WORKDIR /app
 # Prisma needs OpenSSL, which the slim image does not contain
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl \
-    && rm -rf /var/lib/apt/lists/*
-RUN groupadd --gid "${USER_GID}" "${USERNAME}" \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid "${USER_GID}" "${USERNAME}" \
     && useradd --uid "${USER_UID}" --gid "${USER_GID}" -m "${USERNAME}"
 USER $USERNAME
 COPY --from=build /app/package.json ./
