@@ -100,11 +100,12 @@ export function createCalendarRoute() {
 }
 
 export function getReservationsRoute() {
-    return (_req: Request, res: Response) => {
-        res.setHeader('Content-Type', 'application/json;charset=utf-8');
-        res.status(200);
-        getReservationController().get()
-            .then(reservations => res.send({"reservations": reservations}))
-            .catch(err => res.send(err));
+    return async (_req: Request, res: Response) => {
+        try {
+            const reservations = await getReservationController().get();
+            sendJson(res, 200, {reservations});
+        } catch (error) {
+            sendError(res, error);
+        }
     };
 }

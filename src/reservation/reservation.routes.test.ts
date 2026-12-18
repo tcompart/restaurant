@@ -5,6 +5,7 @@ import {
   createCalendarRoute,
   createReservationRoute,
   getReservationRoute,
+  getReservationsRoute,
 } from "./reservation.routes";
 import {InMemoryReservationRepository} from "./reservation.repository";
 import {ReservationDTO} from "./reservation";
@@ -198,6 +199,32 @@ describe('reservation routes', () => {
 
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.send).toHaveBeenCalledWith(JSON.stringify({error: "Missing required field 'from' or 'to'."}));
+    });
+  });
+
+  describe('getReservationsRoute', () => {
+    test('lists occupying reservations', async () => {
+      const tomorrowAtNoon = new Date();
+      tomorrowAtNoon.setDate(tomorrowAtNoon.getDate() + 1);
+      tomorrowAtNoon.setHours(12, 0, 0, 0);
+      await reservationRepository.create(new ReservationDTO(tomorrowAtNoon.toISOString(), 'g@example.com', 'Guest', 2));
+      const res = createResponse();
+
+      await getReservationsRoute()({} as Request, res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(sentJson(res).reservations).toEqual([expect.objectContaining({name: 'Guest', status: 'PENDING'})]);
+    });
+
+    test('reports a failing lookup with 500', async () => {
+      jest.spyOn(reservationRepository, 'read').mockRejectedValue(new Error('database unavailable'));
+      const res = createResponse();
+
+      await getReservationsRoute()({} as Request, res);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.status).not.toHaveBeenCalledWith(200);
+      expect(res.send).toHaveBeenCalledWith('Internal server error.');
     });
   });
 
