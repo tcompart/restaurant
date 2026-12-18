@@ -143,7 +143,7 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 
 #### Frontend
 
-- Das Frontend liegt im selben Repository unter `web/` (Monorepo) mit eigener `package.json`, eigener Pipeline und eigenem Deployment. Das Backend bleibt im Repository-Root.
+- Das Frontend liegt im selben Repository unter `restaurant-web/`, das Backend unter `restaurant-app/` (Monorepo). Beide haben eine eigene `package.json`, Pipeline und Deployment-Einheit.
 - Technologie: React mit Next.js, nach Möglichkeit als statischer Export.
 - Der Raumplan wird als SVG gezeichnet; Tische sind eigene Elemente, die sich anklicken, verschieben und per Tastatur bedienen lassen. Dieselbe Ansicht dient später für Belegungsstatus, Editor und Heatmap.
 - Backend und Frontend teilen einen API-Vertrag (OpenAPI). Das Frontend erzeugt daraus seine Typen, das Backend prüft seine Antworten dagegen.
@@ -280,7 +280,7 @@ Dieser Abschnitt gilt phasenübergreifend: Jedes Feature muss im produktiven Bet
 
 ### Grundsätze
 
-- **Das Container-Image ist die Auslieferungseinheit.** Es wird einmal gebaut und getestet und dann unverändert auf jeder Plattform betrieben. Plattformspezifisch ist nur eine dünne Konfiguration (derzeit `fly.toml`).
+- **Das Container-Image ist die Auslieferungseinheit des Backends.** Es wird einmal gebaut und getestet und dann unverändert auf jeder Plattform betrieben. Plattformspezifisch ist nur eine dünne Konfiguration (derzeit `restaurant-app/fly.toml`). Das Frontend wird unabhängig als statischer Export oder eigenes Container-Image ausgeliefert.
 - **Eine Installation pro Restaurant.** Jedes Restaurant erhält eine eigene App-Instanz und eine eigene Datenbank; der Tischbestand wird beim ersten Start aus `config/tables.json` angelegt.
 - **Schnittstelle zur Plattform:** `NODE_ENV=PROD`, `PORT` und `DATABASE_URL` (als Secret). Benötigt wird PostgreSQL 18; lokal, in der CI und in Produktion läuft dieselbe Hauptversion.
 - **Migrationen laufen vor dem Start der neuen Version** und sind auf `main` unveränderlich (Vorwärts-Migrationen mit Datenübernahme).

@@ -1,6 +1,6 @@
 import request from "supertest";
 import app from "./app";
-import os from "os";
+import os from "node:os";
 import * as services from "./bootstrap/service-injection";
 import {getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
 import {InMemoryEventStore} from "./table/history/event.repository";
