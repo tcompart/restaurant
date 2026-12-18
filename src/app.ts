@@ -1,18 +1,15 @@
-import {Link, ResponseBody} from "./http/responsebody";
+import {Link, ResponseBody} from "./http/response";
 import "dotenv/config";
 import {
   changeReservationStatusRoute,
-  changeTableStatusRoute,
-  completeReservationTaskRoute,
-  configuration,
   createAvailabilityRoute,
   createCalendarRoute,
   createReservationRoute,
-  getReservationTasksRoute,
   getReservationRoute,
-  getReservationsRoute,
-  getTablesRoute
-} from "./routes";
+  getReservationsRoute
+} from "./reservation/reservation.routes";
+import {changeTableStatusRoute, getTablesRoute} from "./table/table.routes";
+import {completeReservationTaskRoute, getReservationTasksRoute} from "./reservationTask/reservation.task.routes";
 import TableInitializationService from "./table/table.initialization.service";
 require('node:events').EventEmitter.defaultMaxListeners = 15;
 
@@ -20,7 +17,7 @@ const express = require('express')
 const bodyParser = require('body-parser')
 
 import os from "node:os";
-import {closeDatabaseConnections, getTableEventStore} from "./bootstrap/service-injection";
+import {closeDatabaseConnections, getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
 import {getPort, isProduction} from "./bootstrap/environment";
 
 const app = express()
@@ -59,7 +56,7 @@ app.patch('/tables/tasks/:taskId/complete', completeReservationTaskRoute());
 
 export async function startServer(tableEvents = getTableEventStore()) {
   const initializationService = new TableInitializationService(tableEvents);
-  await initializationService.initializeTables(configuration.tables);
+  await initializationService.initializeTables(getConfiguration().tables);
   if (shuttingDown) return;
 
   await new Promise<void>((resolve, reject) => {

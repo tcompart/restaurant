@@ -1,4 +1,4 @@
-import {Link, ResponseBody} from "./responsebody";
+import {Link, ResponseBody} from "./response";
 
 describe('response body', () => {
     test('creates a response body', () => {

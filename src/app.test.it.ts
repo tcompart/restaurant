@@ -2,11 +2,10 @@ import request from "supertest";
 import app from "./app";
 import os from "os";
 import * as services from "./bootstrap/service-injection";
-import {getTableEventStore} from "./bootstrap/service-injection";
+import {getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
 import {InMemoryEventStore} from "./table/history/event.repository";
 import {storeTable} from "./table/table.test.fixture";
 import TableInitializationService from "./table/table.initialization.service";
-import {configuration} from "./routes";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
 
 describe('Restaurant', () => {
@@ -15,7 +14,7 @@ describe('Restaurant', () => {
 
   beforeEach(async () => {
     await new TableInitializationService(getTableEventStore())
-        .initializeTables(configuration.tables);
+        .initializeTables(getConfiguration().tables);
   });
 
   test('says Hello World', async () => {
