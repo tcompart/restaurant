@@ -1,4 +1,4 @@
-app = "my-restaurant-app"
+app = "my-reservation-app"
 primary_region = "fra"
 
 [build]

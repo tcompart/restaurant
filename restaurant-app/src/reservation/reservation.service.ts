@@ -34,7 +34,7 @@ export default class ReservationService {
     }
 
     validateReservation(input: ReservationDTO): ReservationImpl {
-        return new ReservationImpl(input.at, input.email, input.name, input.quantity);
+        return new ReservationImpl(input.at, input.userId, input.quantity);
     }
 
     async getReservations(from: Date, to: Date) {
@@ -102,8 +102,7 @@ export default class ReservationService {
             return {
                 id: reservation.id, // keep the same id to ensure atomicity
                 at: at.toISOString(),
-                email: reservation.email,
-                name: reservation.name,
+                userId: reservation.userId,
                 quantity: reservation.quantity,
                 tables: tableIds
             };

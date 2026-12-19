@@ -1,3 +1,4 @@
+import {someUserId} from "../../src/auth/auth.test.fixture";
 import {Given, setWorldConstructor, Then, When, World} from "@cucumber/cucumber";
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
@@ -138,7 +139,7 @@ Given("an active table has a future reservation", async function (this: TableWor
 
     const futureAt = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
     await this.reservationRepository.create(
-        new ReservationDTO(futureAt, "future@example.com", "Future Guest", 2, [{tableId: savedTable.id}])
+        new ReservationDTO(futureAt, someUserId, 2, [{tableId: savedTable.id}])
     );
 });
 
@@ -175,7 +176,7 @@ Given("a {word} table with a future reservation", async function (this: TableWor
     const table = await createTableOfKind(this, kind);
     const futureAt = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
     await this.reservationRepository.create(
-        new ReservationDTO(futureAt, "future@example.com", "Future Guest", 2, [{tableId: table.id}])
+        new ReservationDTO(futureAt, someUserId, 2, [{tableId: table.id}])
     );
 });
 
@@ -342,7 +343,7 @@ Given("a reservation requires {int} combined tables at {int}:{int}", async funct
     }))));
 
     const at = new Date(2030, 0, 15, hours, minutes);
-    this.reservationUnderTest = new ReservationImpl(at, "combination@example.com", "Guest", tableCount * 2);
+    this.reservationUnderTest = new ReservationImpl(at, someUserId, tableCount * 2);
     await this.reservationService.applyReservation(this.reservationUnderTest);
     const tasks = await this.taskRepository.list();
     this.taskUnderTest = tasks.find(task =>
@@ -379,8 +380,7 @@ Given("one involved table is still occupied at task completion time", async func
     assert.ok(this.taskUnderTest);
     await this.reservationRepository.create(new ReservationDTO(
         this.taskUnderTest.dueAt.toISOString(),
-        "occupied@example.com",
-        "Other guest",
+        someUserId,
         2,
         [{tableId: this.taskUnderTest.tableIds[0]}]
     ));

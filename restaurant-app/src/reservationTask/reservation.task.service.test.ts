@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import ReservationTaskService from "./reservation.task.service";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
 import {TableSetupStatus} from "../table/table";
@@ -7,6 +8,7 @@ import {changeSetupStatus, storeTable} from "../table/table.test.fixture";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";
 import {ReservationDTO} from "../reservation/reservation";
 import {ReservationTaskBlockedError} from "../error/errorHandling";
+
 
 const createFixture = () => {
     const taskRepository = new InMemoryReservationTaskRepository();
@@ -211,8 +213,7 @@ describe("ReservationTaskService", () => {
 
         await reservationRepository.create(new ReservationDTO(
             dueAt.toISOString(),
-            "occupied@example.com",
-            "Occupied",
+            someUserId,
             2,
             [{tableId: tableA.id}]
         ));

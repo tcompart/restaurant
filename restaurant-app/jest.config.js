@@ -6,7 +6,7 @@ module.exports = {
   moduleFileExtensions: ["ts", "tsx", "js", "jsx", "json", "node"],
   testResultsProcessor: "jest-junit",
   coverageReporters: ["json"],
-  setupFiles: ["dotenv/config"],
+  setupFiles: ["<rootDir>/jest.setup-env.js"],
   collectCoverage: true,
   maxWorkers: 1,
   coverageDirectory: 'coverage'

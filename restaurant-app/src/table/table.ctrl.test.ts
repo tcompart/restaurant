@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import {TableController} from "./table.ctrl";
 import {TableSetupStatus} from "./table";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";
@@ -29,7 +30,7 @@ const createReservationForTable = (
     reservationRepository: InMemoryReservationRepository,
     tableId: string,
     at: Date = new Date()
-) => reservationRepository.create(new ReservationDTO(at.toISOString(), "me@myself.com", "Me Myself", 2, [{tableId}]));
+) => reservationRepository.create(new ReservationDTO(at.toISOString(), someUserId, 2, [{tableId}]));
 
 describe("TableController", () => {
     describe("initialization", () => {

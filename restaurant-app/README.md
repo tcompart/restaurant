@@ -4,15 +4,16 @@ Restaurant [![Quality Gate Status](https://sonarcloud.io/api/project_badges/meas
 ## Development process
 
 Run the following commands from `restaurant-app/`. The Fly.io configuration and
-Docker build context are also in this directory; run `fly deploy` from here.
+Docker build context are also in this directory; run `fly deploy --ha=false --no-public-ips` from here.
 
 * `npm run build`
 * `npm test`
 * `npm run test:bdd` – executable Cucumber acceptance scenarios (also run in GitHub Actions).
 * https://medium.com/rahasak/container-vulnerability-scan-with-syft-and-grype-f4ec9cd4d7f1
 
-The Docker image does not contain production credentials. Supply `DATABASE_URL`
-and `PORT` through the deployment environment or a protected runtime env file.
+The Docker image does not contain production credentials. Supply `DATABASE_URL` (admin/migrations),
+`RESERVATION_DATABASE_URL` (role `reservation_service`), `AUTH_DATABASE_URL`
+(role `auth_service`) and `PORT` through the deployment environment or a protected runtime env file. The container never gets the admin URL; role passwords are set by the CI deploy job (`scripts/set-role-passwords.cjs`).
 
 When `NODE_ENV` is not `PROD`, reservations use a shared in-memory repository:
 they are visible to subsequent requests in the same server process but are lost
@@ -206,3 +207,20 @@ when the server restarts. Each server process has its own separate data.
   are `SET_UP` and not occupied by another reservation.
 * If a guard is violated, the task remains open and the request is rejected.
 
+
+## CI/CD (GitHub Actions)
+
+On GitHub, the `build.yml` workflow runs on every push and pull request. It builds the Docker image with the required secrets, runs unit tests and BDD scenarios, and deploys to Fly.io if the branch is `main`. The workflow uses a local PostgreSQL database for testing and migration deployment.
+
+The deployment pipeline runs `prisma generate` and `prisma migrate deploy` before starting the app. The container never gets the admin URL; role passwords are set by the CI deploy job (`scripts/set-role-passwords.cjs`).
+
+### Needed secrets for deployment
+
+* `FLY_API_TOKEN` – Fly.io API token for the deployment user.
+* `AUTH_DATABASE_URL` – connection string for the `auth_service` role.
+* `RESERVATION_DATABASE_URL` – connection string for the `reservation_service` role.
+* `DATABASE_URL` – connection string for the `postgres` admin role (used only for migrations).
+
+### Needed secrets for fly.io runtime
+* `AUTH_DATABASE_URL` – connection string for the `auth_service` role.
+* `RESERVATION_DATABASE_URL` – connection string for the `reservation_service` role.

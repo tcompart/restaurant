@@ -7,7 +7,7 @@ import {
 } from "../reservation/reservation.repository";
 import {isProduction} from "./environment";
 import {PrismaClient} from "@prisma/client";
-import {createPrismaClient} from "../prisma/client";
+import {createAuthPrismaClient, createPrismaClient} from "../prisma/client";
 import {Configuration, Default} from "../configuration/configuration";
 
 const reservationRepository = new InMemoryReservationRepository()
@@ -40,13 +40,19 @@ function getDatabaseRepositories(): DatabaseRepositories {
     return databaseRepositories;
 }
 
+/** Separate client with its own DB role, so that user data stays isolated from the reservation role. */
+let authPrismaClient: PrismaClient | undefined;
+
+export function getAuthPrismaClient(): PrismaClient {
+    authPrismaClient ??= createAuthPrismaClient();
+    return authPrismaClient;
+}
+
 export async function closeDatabaseConnections(): Promise<void> {
-    if (!databaseRepositories) {
-        return;
-    }
-    const {prisma} = databaseRepositories;
+    const clients = [databaseRepositories?.prisma, authPrismaClient];
     databaseRepositories = undefined;
-    await prisma.$disconnect();
+    authPrismaClient = undefined;
+    await Promise.all(clients.map(client => client?.$disconnect()));
 }
 
 export function getReservationRepository(): ReservationRepository {
