@@ -1,4 +1,4 @@
-import {getDatabaseUrl, getPort, isProduction} from "./environment";
+import {getAuthDatabaseUrl, getReservationDatabaseUrl, getDatabaseUrl, getPort, isProduction} from "./environment";
 
 describe("environment", () => {
     test.each([
@@ -29,5 +29,19 @@ describe("environment", () => {
             .toThrow("DATABASE_URL must be set when NODE_ENV is PROD");
         expect(() => getDatabaseUrl("fallback", {NODE_ENV: "PROD", DATABASE_URL: " "}))
             .toThrow("DATABASE_URL must be set when NODE_ENV is PROD");
+    });
+});
+
+describe("role database urls", () => {
+    it("reads the role urls and falls back outside PROD", () => {
+        expect(getReservationDatabaseUrl("fb", {NODE_ENV: "PROD", RESERVATION_DATABASE_URL: "postgresql://r"})).toBe("postgresql://r");
+        expect(getAuthDatabaseUrl("fb", {NODE_ENV: "PROD", AUTH_DATABASE_URL: "postgresql://a"})).toBe("postgresql://a");
+        expect(getReservationDatabaseUrl("fb", {NODE_ENV: "LOCAL"})).toBe("fb");
+        expect(getAuthDatabaseUrl("fb", {NODE_ENV: "LOCAL"})).toBe("fb");
+    });
+
+    it("requires the role urls in PROD", () => {
+        expect(() => getReservationDatabaseUrl("fb", {NODE_ENV: "PROD"})).toThrow("RESERVATION_DATABASE_URL must be set when NODE_ENV is PROD");
+        expect(() => getAuthDatabaseUrl("fb", {NODE_ENV: "PROD", AUTH_DATABASE_URL: " "})).toThrow("AUTH_DATABASE_URL must be set when NODE_ENV is PROD");
     });
 });

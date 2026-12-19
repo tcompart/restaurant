@@ -9,18 +9,20 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+  schemas  = ["public", "auth"]
 }
 
 model Reservation {
   id        String             @id @default(uuid())
   createdAt DateTime           @default(now())
   at        DateTime
-  name      String             @db.VarChar(255)
-  email     String
   quantity  Int                @default(0)
+  userId    String
   status    ReservationStatus  @default(PENDING)
   tables    ReservationTable[]
   tasks     ReservationTask[]
+
+  @@schema("public")
 }
 
 enum ReservationStatus {
@@ -30,6 +32,8 @@ enum ReservationStatus {
   COMPLETED
   CANCELLED
   NO_SHOW
+
+  @@schema("public")
 }
 
 enum TableSetupStatus {
@@ -39,27 +43,32 @@ enum TableSetupStatus {
   BROKEN
   MISSING
   ORDERED
+
+  @@schema("public")
 }
 
-/// Identity anchor of a table. All business state (name, capacity, status, ...) lives in the
-/// TableHistory event stream and is projected by the TableView. The row exists so that
-/// reservations, tasks and history can reference a table with referential integrity.
 model Table {
   id           String                 @id @default(uuid())
   reservations ReservationTable[]
   tasks        ReservationTaskTable[]
   history      TableHistory[]
+
+  @@schema("public")
 }
 
 enum ReservationTaskType {
   PREPARE_TABLE
   CLARIFY_TABLE_STATUS
   PREPARE_COMBINATION
+
+  @@schema("public")
 }
 
 enum ReservationTaskStatus {
   OPEN
   DONE
+
+  @@schema("public")
 }
 
 model ReservationTask {
@@ -78,6 +87,7 @@ model ReservationTask {
 
   @@index([status, dueAt])
   @@index([reservationId])
+  @@schema("public")
 }
 
 model ReservationTaskTable {
@@ -88,6 +98,7 @@ model ReservationTaskTable {
 
   @@id([taskId, tableId])
   @@index([tableId])
+  @@schema("public")
 }
 
 model ReservationTable {
@@ -98,6 +109,7 @@ model ReservationTable {
 
   @@id([reservationId, tableId])
   @@index([tableId])
+  @@schema("public")
 }
 
 enum TableHistoryEvent {
@@ -107,6 +119,8 @@ enum TableHistoryEvent {
   TABLE_SETUP_STATUS_CHANGED
   TABLE_STATE_CHANGED
   TABLE_NAME_CHANGED
+
+  @@schema("public")
 }
 
 model TableHistory {
@@ -122,4 +136,66 @@ model TableHistory {
   table      Table             @relation(fields: [tableId], references: [id], onDelete: Restrict)
 
   @@unique([tableId, version])
+  @@schema("public")
+}
+
+enum UserRole {
+  USER
+  STAFF
+  ADMIN
+
+  @@schema("auth")
+}
+
+model User {
+  id                 String              @id @default(uuid())
+  name               String
+  emailEnc           String
+  emailHash          String              @unique
+  is_email_verified  Boolean             @default(false)
+  phoneEnc           String
+  phoneHash          String              @unique
+  is_phone_verified  Boolean             @default(false)
+  role               UserRole            @default(USER)
+  passwordHash       String              @unique
+  totpSecret         String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+  is_verified        Boolean             @default(false)
+  is_2fa_enabled     Boolean             @default(false)
+  verificationTokens VerificationToken[]
+  authBackupCodes    AuthBackupCode[]
+
+  @@schema("auth")
+}
+
+enum VerificationsMode {
+  EMAIL_VERIFY
+  PHONE_VERIFY
+  PASSWORD_RESET
+
+  @@schema("auth")
+}
+
+model VerificationToken {
+  id        String            @id @default(uuid())
+  token     String            @unique
+  userId    String
+  type      VerificationsMode
+  createdAt DateTime          @default(now())
+  expiresAt DateTime
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@schema("auth")
+}
+
+model AuthBackupCode {
+  id        String   @id @default(uuid())
+  code_hash String   @unique
+  userId    String
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@schema("auth")
 }

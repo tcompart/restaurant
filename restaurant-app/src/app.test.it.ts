@@ -1,3 +1,4 @@
+import {someUserId} from "./auth/auth.test.fixture";
 import request from "supertest";
 import app from "./app";
 import os from "node:os";
@@ -80,8 +81,7 @@ describe('Restaurant', () => {
   test('post reservation with wrong fields is punished with 400 bad request', async () => {
     const reservation = {
       date: "2023-03-10 19:00",
-      email: "does_not_matter",
-      name: "anyways",
+      userId: someUserId,
       quantity: 0
     };
     await request(app)
@@ -94,8 +94,7 @@ describe('Restaurant', () => {
   test('post reservation with valid json request', async () => {
     const reservation = {
       at: "2023-08-30 10:00",
-      email: "katinka.kuruna@findme.com",
-      name: "Katinka Kuruna",
+      userId: someUserId,
       quantity: 1
     };
     await request(app)
@@ -112,7 +111,7 @@ describe('Restaurant', () => {
   test('confirms and cancels a reservation through the HTTP API', async () => {
     const created = await request(app)
       .post('/reservations')
-      .send({at: "2023-08-30 12:00", email: "status@example.com", name: "Status", quantity: 1})
+      .send({at: "2023-08-30 12:00", userId: someUserId, quantity: 1})
       .expect(201);
     const id = created.body.id;
 
@@ -185,7 +184,7 @@ describe('Restaurant', () => {
 
       await request(app)
         .post('/reservations')
-        .send({at: at.toISOString(), email: 'guest@example.com', name: 'Test Guest', quantity: 10})
+        .send({at: at.toISOString(), userId: someUserId, quantity: 10})
         .expect(201);
 
       await request(app)
@@ -219,7 +218,7 @@ describe('Restaurant', () => {
 
       await request(app)
         .post('/reservations')
-        .send({at: reservationAt.toISOString(), email: 'guest@example.com', name: 'Test Guest', quantity: 10})
+        .send({at: reservationAt.toISOString(), userId: someUserId, quantity: 10})
         .expect(201);
 
       await request(app)

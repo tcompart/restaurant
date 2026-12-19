@@ -31,7 +31,7 @@ export interface ReservationRepository {
 
 export class InMemoryReservationRepository extends Array<ReservationImpl> implements ReservationRepository {
     create(reservation: Reservation): Promise<Identifiable> {
-        const reservationImpl = new ReservationImpl(String(reservation.at), reservation.email, reservation.name, reservation.quantity, reservation.tables ?? null);
+        const reservationImpl = new ReservationImpl(String(reservation.at), reservation.userId, reservation.quantity, reservation.tables ?? null);
         reservationImpl.id = crypto.randomUUID();
         this.push(reservationImpl);
         return Promise.resolve(reservationImpl);
@@ -83,13 +83,12 @@ export class InMemoryReservationRepository extends Array<ReservationImpl> implem
     }[], from: Date, to: Date, decide: (existing: Reservation[]) => (Reservation | null)): Promise<boolean> {
         const existing = this.filter(
             r => occupiesTable(r.status) && r.tables && r.tables.some(t => tableIds.map(t => t.tableId).includes(t.tableId)) && r.at >= from && r.at <= to
-        ).map(r => new ReservationDTO(r.at.toISOString(), r.email, r.name, r.quantity, r.tables));
+        ).map(r => new ReservationDTO(r.at.toISOString(), r.userId, r.quantity, r.tables));
         const reservation = decide(existing);
         if (!reservation) return Promise.resolve(false);
         const saved = new ReservationImpl(
             reservation.at,
-            reservation.email,
-            reservation.name,
+            reservation.userId,
             reservation.quantity,
             tableIds.map(tableId => ({tableId: tableId.tableId}))
         );
@@ -116,8 +115,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
             data: {
                 id: reservation.id ?? randomUUID(),
                 at: new Date(reservation.at),
-                name: reservation.name,
-                email: reservation.email,
+                userId: reservation.userId,
                 quantity: reservation.quantity,
                 ...(tableCreates.length > 0 ? {tables: {create: tableCreates}} : {}),
             }
@@ -155,8 +153,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
                 data: {
                     id: reservation.id ? reservation.id : randomUUID(),
                     at: reservation.at,
-                    name: reservation.name,
-                    email: reservation.email,
+                    userId: reservation.userId,
                     quantity: reservation.quantity,
                     createdAt: new Date(),
                     tables: {create: tableIds.map(tableId => ({tableId: tableId.tableId}))},
@@ -223,8 +220,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
         id: string;
         at: Date;
         createdAt: Date;
-        email: string;
-        name: string;
+        userId: string;
         quantity: number;
         status: ReservationStatus;
         tables?: { tableId: string }[];
@@ -233,8 +229,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
             id: row.id,
             at: row.at,
             createdAt: row.createdAt,
-            email: row.email,
-            name: row.name,
+            userId: row.userId,
             quantity: row.quantity,
             status: row.status,
             tables: row.tables?.map(table => ({tableId: table.tableId})) ?? [],

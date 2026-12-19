@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import Table, {TableDto} from "./table";
 import {Seating} from "../reservation/seating";
 import {Reservation, ReservationDTO} from "../reservation/reservation";
@@ -7,7 +8,7 @@ const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
 describe("table", () => {
 
-    const defaultReservation: Reservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 5);
+    const defaultReservation: Reservation = new ReservationDTO(new Date().toISOString().split('T')[0], someUserId, 5);
     const defaultSeating: Seating = new Seating(defaultReservation, dayjs.duration({minutes: 90}));
 
     const createTable = (seats: number, isCommunity: boolean = false): Table => {
@@ -28,7 +29,7 @@ describe("table", () => {
         });
 
         test('2 people can sit at table with 4 seats.', () => {
-            const reservation: Reservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 2);
+            const reservation: Reservation = new ReservationDTO(new Date().toISOString().split('T')[0], someUserId, 2);
             const seating: Seating = new Seating(reservation, dayjs.duration({minutes: 90}));
             expect(createTable(4, true).fits(seating)).toBe(true);
         });
@@ -48,7 +49,7 @@ describe("table", () => {
         });
 
         test('2 people can sit at table with 4 seats.', () => {
-            const reservation: Reservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 2);
+            const reservation: Reservation = new ReservationDTO(new Date().toISOString().split('T')[0], someUserId, 2);
             const seating: Seating = new Seating(reservation, dayjs.duration({minutes: 90}));
             expect(createTable(4).fits(seating)).toBe(true);
         });

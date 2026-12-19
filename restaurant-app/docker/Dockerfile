@@ -34,9 +34,6 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/config/tables.json ./config/tables.json
-# Migrations run inside the container before the app starts (see start.sh)
-COPY --from=build /app/prisma.config.ts ./
-COPY --from=build /app/prisma ./prisma
 COPY --chmod=755 docker/start.sh ./start.sh
 # PROD uses the database defined by DATABASE_URL, which must be passed when starting the container
 ENV NODE_ENV=PROD

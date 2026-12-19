@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import {Request} from 'express';
 import {
   changeReservationStatusRoute,
@@ -10,6 +11,7 @@ import {
 import {InMemoryReservationRepository} from "./reservation.repository";
 import {ReservationDTO} from "./reservation";
 import {createQueryRequest, createResponse, sentJson, stubServices} from "../http/http.test.fixture";
+
 
 describe('reservation routes', () => {
   let reservationRepository: InMemoryReservationRepository;
@@ -35,8 +37,7 @@ describe('reservation routes', () => {
       const req = {
         body: {
           at: reservationAt.toISOString(),
-          email: 'my@mail.com',
-          name: 'Test Guest',
+          userId: someUserId,
           quantity: 2
         }
       } as Request;
@@ -54,7 +55,7 @@ describe('reservation routes', () => {
 
     test('rejects a reservation without a date', async () => {
       const req = {
-        body: {email: 'my@mail.com', name: 'Test Guest', quantity: 2}
+        body: {userId: someUserId, quantity: 2}
       } as Request;
       const res = createResponse();
 
@@ -207,13 +208,13 @@ describe('reservation routes', () => {
       const tomorrowAtNoon = new Date();
       tomorrowAtNoon.setDate(tomorrowAtNoon.getDate() + 1);
       tomorrowAtNoon.setHours(12, 0, 0, 0);
-      await reservationRepository.create(new ReservationDTO(tomorrowAtNoon.toISOString(), 'g@example.com', 'Guest', 2));
+      await reservationRepository.create(new ReservationDTO(tomorrowAtNoon.toISOString(), someUserId, 2));
       const res = createResponse();
 
       await getReservationsRoute()({} as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(sentJson(res).reservations).toEqual([expect.objectContaining({name: 'Guest', status: 'PENDING'})]);
+      expect(sentJson(res).reservations).toEqual([expect.objectContaining({userId: someUserId, status: 'PENDING'})]);
     });
 
     test('reports a failing lookup with 500', async () => {
@@ -230,7 +231,7 @@ describe('reservation routes', () => {
 
   describe('reservation status routes', () => {
     const createReservation = async () =>
-      (await reservationRepository.create(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), 'g@example.com', 'Guest', 2))).id;
+      (await reservationRepository.create(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), someUserId, 2))).id;
 
     const statusRequest = (id: string, body: unknown) => ({params: {id}, body} as unknown as Request);
 

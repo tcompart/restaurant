@@ -1,5 +1,6 @@
 import {DatabaseReservationTaskRepository} from "./reservation.task.repository";
 import {createPrismaClient} from "../prisma/client";
+import {seedTestUser, someUserId} from "../auth/auth.test.fixture";
 
 const prisma = createPrismaClient();
 const repository = new DatabaseReservationTaskRepository(prisma);
@@ -10,8 +11,7 @@ async function seedReservationWithTable() {
     const reservation = await prisma.reservation.create({
         data: {
             at: new Date("2030-01-15T12:00:00.000Z"),
-            name: "Guest",
-            email: "guest@example.com",
+            userId: someUserId,
             quantity: 2,
             tables: {create: [{tableId: table.id}]}
         }
@@ -27,6 +27,7 @@ describe("DatabaseReservationTaskRepository", () => {
         await prisma.reservationTable.deleteMany();
         await prisma.reservation.deleteMany();
         await prisma.tableHistory.deleteMany();
+        await seedTestUser(someUserId);
     });
 
     afterAll(async () => {
@@ -119,5 +120,3 @@ describe("DatabaseReservationTaskRepository", () => {
         expect(alreadyDone).toBeNull();
     });
 });
-
-

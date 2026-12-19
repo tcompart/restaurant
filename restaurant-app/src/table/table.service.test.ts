@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import {TableDto} from "./table";
 import TableService from "./table.service";
 import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
@@ -162,7 +163,7 @@ describe("TableService", () => {
         ])("blocks switching from %s while future reservations exist", async (_, from, to) => {
             const table = await storeTable(eventStore, {communityTable: from});
             reservations.read.mockResolvedValue([{
-                id: "r1", at: new Date(), email: "a@example.com", name: "A", quantity: 2, tables: [{tableId: table.id}]
+                id: "r1", at: new Date(), userId: someUserId, quantity: 2, tables: [{tableId: table.id}]
             }]);
 
             await expect(service.updateTable(table.id, {name: table.name, isActive: true, communityTable: to, reason: "Umbau"}))
@@ -217,16 +218,14 @@ describe("TableService", () => {
                 {
                     id: "r1",
                     at: new Date("2030-01-15T12:00:00.000Z"),
-                    email: "a@example.com",
-                    name: "A",
+                    userId: someUserId,
                     quantity: 2,
                     tables: [{tableId: table.id}]
                 },
                 {
                     id: "r2",
                     at: new Date("2030-01-15T13:00:00.000Z"),
-                    email: "b@example.com",
-                    name: "B",
+                    userId: someUserId,
                     quantity: 2,
                     tables: [{tableId: "other"}]
                 }
@@ -236,19 +235,19 @@ describe("TableService", () => {
 
             expect(result.tableId).toBe(table.id);
             expect(result.affectedReservations).toHaveLength(1);
-            expect(result.affectedReservations[0]).toMatchObject({reservationId: "r1", name: "A", quantity: 2});
+            expect(result.affectedReservations[0]).toMatchObject({reservationId: "r1", userId: expect.any(String), quantity: 2});
         });
 
         test("previews reservations that are still in progress, but not those that already ended", async () => {
             const repository = new InMemoryReservationRepository();
             const tableService = new TableService(eventStore, new TableViewService(eventStore), repository, dayjs.duration({minutes: 100}));
             const table = await storeTable(eventStore);
-            await repository.create(new ReservationDTO(new Date(2030, 0, 15, 10, 0).toISOString(), "ended@example.com", "Ended", 2, [{tableId: table.id}]));
-            await repository.create(new ReservationDTO(new Date(2030, 0, 15, 11, 0).toISOString(), "seated@example.com", "Seated", 2, [{tableId: table.id}]));
+            await repository.create(new ReservationDTO(new Date(2030, 0, 15, 10, 0).toISOString(), someUserId, 2, [{tableId: table.id}]));
+            await repository.create(new ReservationDTO(new Date(2030, 0, 15, 11, 0).toISOString(), someUserId, 2, [{tableId: table.id}]));
 
             const {affectedReservations} = await tableService.prepareDeactivation(table.id, new Date(2030, 0, 15, 12, 0));
 
-            expect(Array.from(affectedReservations, reservation => reservation.name)).toEqual(["Seated"]);
+            expect(Array.from(affectedReservations, reservation => reservation.userId)).toEqual([someUserId]);
         });
 
         test("rejects deactivation preview for unknown table", async () => {
@@ -284,7 +283,7 @@ describe("TableService", () => {
             const tableService = new TableService(eventStore, new TableViewService(eventStore), repository);
             const table = await storeTable(eventStore);
             const tomorrow = new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString();
-            const {id} = await repository.create(new ReservationDTO(tomorrow, "a@example.com", "A", 2, [{tableId: table.id}]));
+            const {id} = await repository.create(new ReservationDTO(tomorrow, someUserId, 2, [{tableId: table.id}]));
             await repository.changeStatus(id, "PENDING", "CANCELLED");
 
             await expect(tableService.updateTable(table.id, {name: table.name, isActive: false, reason: "Defekt"}))
@@ -294,7 +293,7 @@ describe("TableService", () => {
         test("blocked deactivation writes none of the requested changes", async () => {
             const table = await storeTable(eventStore, {name: "Fenster"});
             reservations.read.mockResolvedValue([{
-                id: "r1", at: new Date(), email: "a@example.com", name: "A", quantity: 2, tables: [{tableId: table.id}]
+                id: "r1", at: new Date(), userId: someUserId, quantity: 2, tables: [{tableId: table.id}]
             }]);
 
             await expect(service.updateTable(table.id, {name: "Balkon", isActive: false, reason: "test"}))

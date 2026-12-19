@@ -19,7 +19,7 @@ import {DEFAULT_SEATING_DURATION} from "../configuration/configuration";
 export type DeactivationPreviewItem = {
     reservationId?: string;
     at: Date | string;
-    name: string;
+    userId: string;
     quantity: number;
 };
 
@@ -155,7 +155,7 @@ export default class TableService {
             .map(reservation => ({
                 reservationId: reservation.id,
                 at: reservation.at,
-                name: reservation.name,
+                userId: reservation.userId,
                 quantity: reservation.quantity
             }))
             .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());

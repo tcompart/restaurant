@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import {Request} from 'express';
 import {changeTableStatusRoute, getTablesRoute} from "./table.routes";
 import {InMemoryEventStore} from "./history/event.repository";
@@ -76,7 +77,7 @@ describe('table routes', () => {
   test('rejects a table change blocked by future reservations with 409', async () => {
     const table = await firstTable();
     jest.spyOn(reservationRepository, 'read').mockResolvedValue([{
-      id: 'r1', at: new Date(), email: 'a@example.com', name: 'A', quantity: 2, tables: [{tableId: table.id}]
+      id: 'r1', at: new Date(), userId: someUserId, quantity: 2, tables: [{tableId: table.id}]
     }]);
     const req = {
       params: {tableId: table.id},
