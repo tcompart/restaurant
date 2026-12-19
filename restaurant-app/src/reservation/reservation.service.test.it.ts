@@ -4,11 +4,13 @@ import {TooManyReservationError} from "../error/errorHandling";
 import {DatabaseEventRepository} from "../table/history/event.repository";
 import {TableViewService} from "../table/history/table.view.service";
 import {deleteAllTables, saveTable} from "../table/table.test.fixture";
+import {seedTestUser, someUserId} from "../auth/auth.test.fixture";
 import {TableDto} from "../table/table";
 import {createPrismaClient} from "../prisma/client";
 import {Prisma} from "@prisma/client";
 import {DatabaseReservationRepository} from "./reservation.repository";
 import {ReservationDTO, ReservationImpl} from "./reservation";
+
 
 // simple regexp expression to test if a string is a valid UUID
 const validate = (uuid: string): boolean => {
@@ -27,6 +29,7 @@ describe('reservation', () => {
         beforeEach(async () => {
             await repository.deleteAll();
             await deleteAllTables(prisma);
+            await seedTestUser(someUserId);
             await saveTable(tableEvents, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP"}));
         })
 
@@ -39,7 +42,7 @@ describe('reservation', () => {
         });
 
         test('create and delete entry', async () => {
-           const taskPromise = await repository.create(new ReservationImpl('2023-03-23 19:00', 'my@email.com', 'Franz', 2));
+           const taskPromise = await repository.create(new ReservationImpl('2023-03-23 19:00', someUserId, 2));
            expect(taskPromise).toHaveProperty("id");
            expect(taskPromise.id).not.toBeNull();
            await expect(repository.delete(taskPromise.id!)).resolves.toMatchObject({id: taskPromise.id});
@@ -48,9 +51,9 @@ describe('reservation', () => {
        });
 
        test('create multiple and find one', async () => {
-           const taskPromise = await repository.create(new ReservationImpl('2023-01-31 19:00', 'my@email.com', 'Dieter', 2))
-               .then(() => repository.create(new ReservationImpl('2023-01-31 19:00', 'myself@email.com', 'Holger', 2)))
-               .then(() => repository.create(new ReservationImpl('2023-01-31 16:00', 'me@email.com', 'Michael', 2)));
+           const taskPromise = await repository.create(new ReservationImpl('2023-01-31 19:00', someUserId, 2))
+               .then(() => repository.create(new ReservationImpl('2023-01-31 19:00', someUserId, 2)))
+               .then(() => repository.create(new ReservationImpl('2023-01-31 16:00', someUserId, 2)));
            expect(taskPromise).toHaveProperty("id");
            expect(taskPromise.id).not.toBeNull();
 
@@ -58,11 +61,7 @@ describe('reservation', () => {
            const reservationsOnDate = await repository.read(date);
            expect(reservationsOnDate).toHaveLength(3);
 
-           expect(reservationsOnDate).toEqual(expect.arrayContaining([
-               expect.objectContaining({name: 'Dieter'}),
-               expect.objectContaining({name: 'Holger'}),
-               expect.objectContaining({name: 'Michael'})
-           ]));
+           expect(reservationsOnDate.map(reservation => reservation.userId)).toEqual([someUserId, someUserId, someUserId]);
        });
 
        test('reads inclusive bounds across days', async () => {
@@ -75,11 +74,11 @@ describe('reservation', () => {
                [to, 'end'],
                [new Date(2025, 3, 1, 13, 0), 'after']
            ] as [Date, string][]) {
-               await repository.create(new ReservationImpl(at, 'guest@example.com', name, 1));
+               await repository.create(new ReservationImpl(at, someUserId, 1));
            }
 
            const result = await repository.read(from, to);
-           expect(result.map(reservation => reservation.name).sort()).toEqual(['end', 'middle', 'start']);
+           expect(result.map(reservation => reservation.userId)).toEqual([someUserId, someUserId, someUserId]);
        });
 
        test('accepts a future reservation and detects the occupied table', async () => {
@@ -87,7 +86,7 @@ describe('reservation', () => {
            const at = new Date();
            at.setDate(at.getDate() + 2);
            at.setHours(12, 0, 0, 0);
-           const reservation = new ReservationDTO(at.toISOString(), 'guest@example.com', 'Guest', 10);
+           const reservation = new ReservationDTO(at.toISOString(), someUserId, 10);
 
            await expect(controller.checkAvailability(at.toISOString(), 1)).resolves.toBe(true);
            await expect(controller.post(reservation)).resolves.toHaveProperty('id');
@@ -101,10 +100,10 @@ describe('reservation', () => {
            const at = new Date(2030, 0, 15, 12, 0);
            const overlap = new Date(2030, 0, 15, 12, 30);
 
-           const saved = await controller.post(new ReservationDTO(at.toISOString(), 'guest@example.com', 'Guest', 2));
+           const saved = await controller.post(new ReservationDTO(at.toISOString(), someUserId, 2));
            expect(saved.id).toEqual(expect.any(String));
            await expect(controller.checkAvailability(overlap.toISOString(), 1)).resolves.toBe(false);
-           await expect(controller.post(new ReservationDTO(overlap.toISOString(), 'other@example.com', 'Other', 1)))
+           await expect(controller.post(new ReservationDTO(overlap.toISOString(), someUserId, 1)))
                .rejects.toBeInstanceOf(TooManyReservationError);
 
            const assignments = await prisma.reservationTable.findMany({
@@ -120,8 +119,8 @@ describe('reservation', () => {
            const controller = new ReservationController(repository, tableView);
 
            const results = await Promise.allSettled([
-               controller.post(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), 'first@example.com', 'First', 2)),
-               controller.post(new ReservationDTO(new Date(2030, 0, 15, 12, 30).toISOString(), 'second@example.com', 'Second', 2))
+               controller.post(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), someUserId, 2)),
+               controller.post(new ReservationDTO(new Date(2030, 0, 15, 12, 30).toISOString(), someUserId, 2))
            ]);
 
            expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
@@ -136,16 +135,16 @@ describe('reservation', () => {
            const controller = new ReservationController(repository, tableView);
 
            const firstAt = new Date(2030, 0, 15, 12, 0);
-           const first = await controller.post(new ReservationDTO(firstAt.toISOString(), 'first@example.com', 'First', 2));
+           const first = await controller.post(new ReservationDTO(firstAt.toISOString(), someUserId, 2));
            expect(first.id).toEqual(expect.any(String));
 
            const secondAt = new Date(2030, 0, 15, 12, 30);
            await expect(controller.checkAvailability(secondAt.toISOString(), 2)).resolves.toBe(true);
-           const second = await controller.post(new ReservationDTO(secondAt.toISOString(), 'second@example.com', 'Second', 2));
+           const second = await controller.post(new ReservationDTO(secondAt.toISOString(), someUserId, 2));
            expect(second.id).toEqual(expect.any(String));
 
            await expect(controller.checkAvailability(secondAt.toISOString(), 1)).resolves.toBe(false);
-           await expect(controller.post(new ReservationDTO(secondAt.toISOString(), 'third@example.com', 'Third', 1)))
+           await expect(controller.post(new ReservationDTO(secondAt.toISOString(), someUserId, 1)))
                .rejects.toBeInstanceOf(TooManyReservationError);
 
            const assignments = await prisma.reservationTable.findMany({
@@ -162,8 +161,8 @@ describe('reservation', () => {
        test('calendar accounts for reservations before the range and on later days', async () => {
            const first = new Date(2025, 2, 30, 11, 30);
            const later = new Date(2025, 2, 31, 12, 0);
-           await repository.create(new ReservationImpl(first, 'guest@example.com', 'first', 10));
-           await repository.create(new ReservationImpl(later, 'guest@example.com', 'later', 10));
+           await repository.create(new ReservationImpl(first, someUserId, 10));
+           await repository.create(new ReservationImpl(later, someUserId, 10));
 
            const from = new Date(2025, 2, 30, 12, 0);
            const to = new Date(2025, 2, 31, 14, 30);

@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import MaitreDeSalle from "./maitreDeSalle";
 import dayjs from "dayjs";
 import {TableDto} from "../table/table";
@@ -6,6 +7,7 @@ import {BadRequest, TooManyReservationError} from "../error/errorHandling";
 import {Seating} from "./seating";
 import {ReservationDTO} from "./reservation";
 
+
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
 
@@ -13,7 +15,7 @@ describe('Maître de Salle', () => {
 
     const lunch = new Date();
     lunch.setHours(12);
-    const candidate = new ReservationDTO(lunch.toISOString(), "candidate@email.com", 'I am the candidate', 4);
+    const candidate = new ReservationDTO(lunch.toISOString(), someUserId, 4);
 
     const twelveThirty = new Date();
     twelveThirty.setHours(12, 30);
@@ -51,7 +53,7 @@ describe('Maître de Salle', () => {
         });
 
         test('does not accept if no tables available', () => {
-            const validReservation = new ReservationDTO(twelveThirty.toISOString(), "my@email.com", 'My Name', 7);
+            const validReservation = new ReservationDTO(twelveThirty.toISOString(), someUserId, 7);
             const tables = [createTable(6)];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
@@ -59,7 +61,7 @@ describe('Maître de Salle', () => {
         });
 
         test('does accept valid reservation on empty table at correct time without existing reservations', () => {
-            const validReservation = new ReservationDTO(twelveThirty.toISOString(), "my@email.com", 'My Name', 4);
+            const validReservation = new ReservationDTO(twelveThirty.toISOString(), someUserId, 4);
             const tables = [createTable(8)];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
@@ -67,7 +69,7 @@ describe('Maître de Salle', () => {
         });
 
         test('does accept valid reservation on empty table at correct time', () => {
-            const validReservation = new ReservationDTO(one.toISOString(), "my@email.com", 'My Name', 4);
+            const validReservation = new ReservationDTO(one.toISOString(), someUserId, 4);
             const tables = [createTable(8)];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
@@ -78,8 +80,8 @@ describe('Maître de Salle', () => {
             const fourPM = new Date();
             fourPM.setHours(16, 0);
 
-            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), "me@email.com", 'Me', 7);
-            const reservation2 = new ReservationDTO(fourPM.toISOString(), "my@email.com", 'Myself', 2);
+            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), someUserId, 7);
+            const reservation2 = new ReservationDTO(fourPM.toISOString(), someUserId, 2);
             const tables = [createTable(8)];
 
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
@@ -88,9 +90,9 @@ describe('Maître de Salle', () => {
         })
 
         test('cannot accept valid reservation if fully booked tables at correct time', () => {
-            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), "me@email.com", 'Me', 7);
-            const reservation2 = new ReservationDTO(one.toISOString(), "my@email.com", 'Myself', 2);
-            const reservation3 = new ReservationDTO(one.toISOString(), "i@email.com", 'And I', 4);
+            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), someUserId, 7);
+            const reservation2 = new ReservationDTO(one.toISOString(), someUserId, 2);
+            const reservation3 = new ReservationDTO(one.toISOString(), someUserId, 4);
             const tables = [createTable(8), createTable(4)];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
@@ -98,7 +100,7 @@ describe('Maître de Salle', () => {
         });
 
         test('one reservation can be accepted multiple times if it fits on the same table', () => {
-            const singleReservation = new ReservationDTO(twelveThirty.toISOString(), "me@email.com", 'Me', 7);
+            const singleReservation = new ReservationDTO(twelveThirty.toISOString(), someUserId, 7);
 
             const tables = [createTable(8), createTable(6)];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
@@ -110,8 +112,8 @@ describe('Maître de Salle', () => {
         });
 
         test('throws TooManyReservationError if tables are overbooked', () => {
-            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), "me@email.com", 'Me', 7);
-            const reservation2 = new ReservationDTO(one.toISOString(), "my@email.com", 'Myself', 2);
+            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), someUserId, 7);
+            const reservation2 = new ReservationDTO(one.toISOString(), someUserId, 2);
 
             const tables = [createTable(8)];
 
@@ -121,8 +123,8 @@ describe('Maître de Salle', () => {
 
         // currently not implemented, but should be possible in the future
         test('can accept reservations on community tables if space exists', () => {
-            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), "me@email.com", 'Me', 4);
-            const reservation2 = new ReservationDTO(one.toISOString(), "my@email.com", 'Myself', 2);
+            const reservation1 = new ReservationDTO(twelveThirty.toISOString(), someUserId, 4);
+            const reservation2 = new ReservationDTO(one.toISOString(), someUserId, 2);
 
             const tables = [createTable(8, true)];
 
@@ -143,7 +145,7 @@ describe('Maître de Salle', () => {
         });
 
         test('returns false if no table is available for a given date and quantity', async () => {
-           const reservation1 = new ReservationDTO(twelveThirty.toISOString(), "me@email.com", 'Me', 8);
+           const reservation1 = new ReservationDTO(twelveThirty.toISOString(), someUserId, 8);
 
             const tables = [createTable(8)];
            const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
@@ -175,7 +177,7 @@ describe('Maître de Salle', () => {
             const standardTable = createTable(10, false);
             const tables = [standardTable];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
-            const existingReservation = new ReservationDTO(one.toISOString(), "taken@table.com", "Taken", 5, [{tableId: standardTable.id}]);
+            const existingReservation = new ReservationDTO(one.toISOString(), someUserId, 5, [{tableId: standardTable.id}]);
 
             expect(maitreDeSalle.isAvailable(one, [existingReservation], 2)).toBe(false);
         });
@@ -184,7 +186,7 @@ describe('Maître de Salle', () => {
             const communityTable = createTable(10, true);
             const tables = [communityTable];
             const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
-            const existingReservation = new ReservationDTO(one.toISOString(), "community@table.com", "Community", 6, [{tableId: communityTable.id}]);
+            const existingReservation = new ReservationDTO(one.toISOString(), someUserId, 6, [{tableId: communityTable.id}]);
 
             expect(maitreDeSalle.isAvailable(one, [existingReservation], 4)).toBe(true);
             expect(maitreDeSalle.isAvailable(one, [existingReservation], 5)).toBe(false);
@@ -258,7 +260,7 @@ describe('Maître de Salle', () => {
         const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
         test('returns a fitting community table for an overlapping reservation', () => {
-            const existingReservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 2);
+            const existingReservation = new ReservationDTO(new Date().toISOString().split('T')[0], someUserId, 2);
             const newSeating = new Seating(existingReservation, dayjs.duration({minutes: 90}));
 
             const allocated = maitreDeSalle.allocate([existingReservation], tables);
@@ -276,7 +278,7 @@ describe('Maître de Salle', () => {
         const maitreDeSalle = new MaitreDeSalle(new TimeOfDay(8), new TimeOfDay(20, 30), dayjs.duration({minutes: 100}), tables);
 
         test('consumes the only standard table when seating an overlapping reservation', () => {
-            const existingReservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 2);
+            const existingReservation = new ReservationDTO(new Date().toISOString().split('T')[0], someUserId, 2);
 
             const allocated = maitreDeSalle.allocate([existingReservation], tables);
 
@@ -284,7 +286,7 @@ describe('Maître de Salle', () => {
         });
 
         test('throws TooManyReservationError when no table can fit an existing reservation', () => {
-            const oversizedReservation = new ReservationDTO(new Date().toISOString().split('T')[0], "me@myself.org", "Dieter", 10);
+            const oversizedReservation = new ReservationDTO(new Date().toISOString().split('T')[0], someUserId, 10);
             expect(() => maitreDeSalle.allocate([oversizedReservation], tables)).toThrow(TooManyReservationError);
         });
     });

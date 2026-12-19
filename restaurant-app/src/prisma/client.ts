@@ -1,11 +1,21 @@
 import {PrismaClient} from "@prisma/client";
 import {PrismaPg} from "@prisma/adapter-pg";
 import {Pool} from "pg";
-import {getDatabaseUrl} from "../bootstrap/environment";
+import {getAuthDatabaseUrl, getReservationDatabaseUrl} from "../bootstrap/environment";
 
 const DEFAULT_DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/postgres";
 
-export function createPrismaClient(databaseUrl = getDatabaseUrl(DEFAULT_DATABASE_URL)): PrismaClient {
+/** Client for the DB role reservation_service (public schema only). */
+export function createPrismaClient(databaseUrl = getReservationDatabaseUrl(DEFAULT_DATABASE_URL)): PrismaClient {
+    return createClient(databaseUrl);
+}
+
+/** Client for the DB role auth_service (auth schema only). */
+export function createAuthPrismaClient(databaseUrl = getAuthDatabaseUrl(DEFAULT_DATABASE_URL)): PrismaClient {
+    return createClient(databaseUrl);
+}
+
+function createClient(databaseUrl: string): PrismaClient {
     const pool = new Pool({connectionString: databaseUrl});
     const adapter = new PrismaPg(pool);
     const client = new PrismaClient({adapter});

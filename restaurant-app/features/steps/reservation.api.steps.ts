@@ -7,6 +7,7 @@ import {closeDatabaseConnections} from "../../src/bootstrap/service-injection";
 import {createPrismaClient} from "../../src/prisma/client";
 import {DatabaseEventRepository} from "../../src/table/history/event.repository";
 import {deleteAllTables, saveTable} from "../../src/table/table.test.fixture";
+import {seedTestUser, someUserId} from "../../src/auth/auth.test.fixture";
 import {TableDto} from "../../src/table/table";
 
 type Booking = { status: number; id?: string };
@@ -43,6 +44,7 @@ Before({tags: "@api"}, async function (this: World) {
     process.env.NODE_ENV = "PROD";
     await prisma.reservation.deleteMany();
     await deleteAllTables(prisma);
+    await seedTestUser(someUserId);
 });
 
 After({tags: "@api"}, async function (this: World) {
@@ -68,7 +70,7 @@ When("{word} books a table for {int} people at {int}:{int} through the API",
     async function (this: World, guest: string, quantity: number, hours: number, minutes: number) {
         const response = await request(app)
             .post("/reservations")
-            .send({at: atTime(hours, minutes), email: `${guest.toLowerCase()}@example.com`, name: guest, quantity});
+            .send({at: atTime(hours, minutes), userId: someUserId, quantity});
         state(this).bookings.set(guest, {status: response.status, id: response.body.id});
     });
 

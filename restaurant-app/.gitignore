@@ -1,0 +1,3 @@
+
+# lokale Env-Datei (Fallback: config/env.LOCAL)
+.env

@@ -1,19 +1,24 @@
 #!/bin/sh
-# Container start: in PROD the database schema is migrated first, the app starts only afterwards.
+# Container start. Migrations and role passwords are NOT handled here (admin credentials must not
+# reach the running app); run `npm run db:deploy` with the admin DATABASE_URL from CI/your machine.
 set -e
 
 node_env=$(printf '%s' "${NODE_ENV}" | tr '[:lower:]' '[:upper:]' | tr -d '[:space:]')
 
 if [ "${node_env}" = "PROD" ]; then
-  if [ -z "$(printf '%s' "${DATABASE_URL}" | tr -d '[:space:]')" ]; then
-    echo "DATABASE_URL must be set when NODE_ENV is PROD" >&2
+  for name in RESERVATION_DATABASE_URL AUTH_DATABASE_URL; do
+    eval "value=\${$name}"
+    if [ -z "$(printf '%s' "${value}" | tr -d '[:space:]')" ]; then
+      echo "${name} must be set when NODE_ENV is PROD" >&2
+      exit 1
+    fi
+  done
+  if [ -n "$(printf '%s' "${DATABASE_URL}" | tr -d '[:space:]')" ]; then
+    echo "DATABASE_URL (admin) must not be set on the running app; remove the Fly secret" >&2
     exit 1
   fi
-  echo "Applying database migrations..."
-  ./node_modules/.bin/prisma migrate deploy
 else
-  echo "NODE_ENV is '${NODE_ENV}', not PROD: skipping database migrations, using in-memory repositories."
+  echo "NODE_ENV is '${NODE_ENV}', not PROD: using in-memory repositories."
 fi
 
-# exec: node becomes PID 1 and receives SIGTERM directly for a clean shutdown
 exec node ./dist/index.js

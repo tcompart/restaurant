@@ -27,3 +27,24 @@ export function getDatabaseUrl(fallback: string, env: NodeJS.ProcessEnv = proces
     }
     return fallback;
 }
+
+function getRoleDatabaseUrl(name: string, fallback: string, env: NodeJS.ProcessEnv): string {
+    const url = env[name]?.trim();
+    if (url) {
+        return url;
+    }
+    if (isProduction(env)) {
+        throw new Error(`${name} must be set when NODE_ENV is PROD`);
+    }
+    return fallback;
+}
+
+/** Connection URL of the DB role reservation_service, which may only access the public schema. */
+export function getReservationDatabaseUrl(fallback: string, env: NodeJS.ProcessEnv = process.env): string {
+    return getRoleDatabaseUrl("RESERVATION_DATABASE_URL", fallback, env);
+}
+
+/** Connection URL of the DB role auth_service, which may only access the auth schema. */
+export function getAuthDatabaseUrl(fallback: string, env: NodeJS.ProcessEnv = process.env): string {
+    return getRoleDatabaseUrl("AUTH_DATABASE_URL", fallback, env);
+}
