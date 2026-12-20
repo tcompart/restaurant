@@ -5,6 +5,8 @@ import {
     InMemoryReservationRepository,
     ReservationRepository
 } from "../reservation/reservation.repository";
+import {AuthenticationRepository, DatabaseUserRepository, InMemoryAuthenticationRepository} from "../auth/auth.repository";
+import {createKeyRingFromEnv, createSecurityCodec, SecurityCodec} from "../auth/security";
 import {isProduction} from "./environment";
 import {PrismaClient} from "@prisma/client";
 import {createAuthPrismaClient, createPrismaClient} from "../prisma/client";
@@ -13,6 +15,9 @@ import {Configuration, Default} from "../configuration/configuration";
 const reservationRepository = new InMemoryReservationRepository()
 const inMemoryTableEventStore = new InMemoryEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
+const inMemoryAuthenticationRepository = new InMemoryAuthenticationRepository();
+let databaseUserRepository: DatabaseUserRepository | undefined;
+let securityCodec: SecurityCodec | undefined;
 
 type DatabaseRepositories = {
     prisma: PrismaClient;
@@ -21,12 +26,10 @@ type DatabaseRepositories = {
     tasks: DatabaseReservationTaskRepository;
 };
 
-/**
- * In PROD all repositories share one Prisma client and therefore one connection pool per process.
- * It is created on first use and closed by closeDatabaseConnections() on shutdown.
- */
+
 let databaseRepositories: DatabaseRepositories | undefined;
 
+/** Singleton instance of database repositories (reservation_service), initialized lazily. */
 function getDatabaseRepositories(): DatabaseRepositories {
     if (!databaseRepositories) {
         const prisma = createPrismaClient();
@@ -48,10 +51,17 @@ export function getAuthPrismaClient(): PrismaClient {
     return authPrismaClient;
 }
 
+/** Singleton instance of database user repository (auth_service), initialized lazily. */
+function getDatabaseUserRepository(): DatabaseUserRepository {
+    databaseUserRepository ??= new DatabaseUserRepository(getAuthPrismaClient());
+    return databaseUserRepository;
+}
+
 export async function closeDatabaseConnections(): Promise<void> {
     const clients = [databaseRepositories?.prisma, authPrismaClient];
     databaseRepositories = undefined;
     authPrismaClient = undefined;
+    databaseUserRepository = undefined;
     await Promise.all(clients.map(client => client?.$disconnect()));
 }
 
@@ -66,6 +76,23 @@ export function getTableEventStore(): EventStore {
 
 export function getReservationTaskRepository(): ReservationTaskRepository {
     return isProduction() ? getDatabaseRepositories().tasks : inMemoryReservationTaskRepository;
+}
+
+export function getAuthRepository(): AuthenticationRepository {
+    return isProduction() ? getDatabaseUserRepository() : inMemoryAuthenticationRepository;
+}
+
+export function getSecurityCodec(): SecurityCodec {
+    securityCodec ??= createSecurityCodec(createKeyRingFromEnv());
+    return securityCodec;
+}
+
+export function getAuthJwtSecret(): string {
+    const secret = process.env.AUTH_JWT_SECRET?.trim();
+    if (!secret || Buffer.byteLength(secret) < 32) {
+        throw new Error("AUTH_JWT_SECRET must be set to a value of at least 32 bytes");
+    }
+    return secret;
 }
 
 let configuration: Configuration | undefined;

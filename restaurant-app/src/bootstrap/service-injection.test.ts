@@ -1,5 +1,6 @@
 import {someUserId} from "../auth/auth.test.fixture";
-import {closeDatabaseConnections, getReservationRepository, getTableEventStore} from "./service-injection";
+import {InMemoryAuthenticationRepository} from "../auth/auth.repository";
+import {closeDatabaseConnections, getAuthRepository, getReservationRepository, getTableEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
@@ -26,6 +27,13 @@ describe('service-injection', () => {
       if (previousEnv === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = previousEnv;
     }
+  });
+
+  test('reuses the in-memory authentication repository between requests outside PROD', async () => {
+    await withEnv({NODE_ENV: 'test'}, async () => {
+      expect(getAuthRepository()).toBeInstanceOf(InMemoryAuthenticationRepository);
+      expect(getAuthRepository()).toBe(getAuthRepository());
+    });
   });
 
   async function withEnv(env: {NODE_ENV?: string; RESERVATION_DATABASE_URL?: string}, run: () => Promise<void>) {

@@ -153,11 +153,11 @@ model User {
   emailEnc           String
   emailHash          String              @unique
   is_email_verified  Boolean             @default(false)
-  phoneEnc           String
-  phoneHash          String              @unique
+  phoneEnc           String?
+  phoneHash          String?             @unique
   is_phone_verified  Boolean             @default(false)
-  role               UserRole            @default(USER)
-  passwordHash       String              @unique
+  roles              UserRole[]          @default([USER])
+  passwordHash       String?
   totpSecret         String?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt

@@ -36,11 +36,11 @@ CREATE TABLE "auth"."User" (
     "emailEnc" TEXT NOT NULL,
     "emailHash" TEXT NOT NULL,
     "is_email_verified" BOOLEAN NOT NULL DEFAULT false,
-    "phoneEnc" TEXT NOT NULL,
-    "phoneHash" TEXT NOT NULL,
+    "phoneEnc" TEXT,
+    "phoneHash" TEXT,
     "is_phone_verified" BOOLEAN NOT NULL DEFAULT false,
-    "role" "auth"."UserRole" NOT NULL DEFAULT 'USER',
-    "passwordHash" TEXT NOT NULL,
+    "roles" "auth"."UserRole"[] NOT NULL DEFAULT ARRAY['USER']::"auth"."UserRole"[],
+    "passwordHash" TEXT,
     "totpSecret" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -75,9 +75,8 @@ CREATE TABLE "auth"."AuthBackupCode" (
 
 CREATE UNIQUE INDEX "User_emailHash_key" ON "auth"."User"("emailHash");
 CREATE UNIQUE INDEX "User_phoneHash_key" ON "auth"."User"("phoneHash");
-CREATE UNIQUE INDEX "User_passwordHash_key" ON "auth"."User"("passwordHash");
 CREATE UNIQUE INDEX "VerificationToken_token_key" ON "auth"."VerificationToken"("token");
-CREATE UNIQUE INDEX "AuthBackupCode_code_hash_key" ON "auth"."AuthBackupCode"("code_hash");
+CREATE UNIQUE INDEX "AuthBackupCode_code_hash_key" ON "auth"."AuthBackupCode"("userId", "code_hash");
 
 ALTER TABLE "auth"."VerificationToken" ADD CONSTRAINT "VerificationToken_userId_fkey" FOREIGN KEY ("userId") REFERENCES "auth"."User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "auth"."AuthBackupCode" ADD CONSTRAINT "AuthBackupCode_userId_fkey" FOREIGN KEY ("userId") REFERENCES "auth"."User"("id") ON DELETE CASCADE ON UPDATE CASCADE;

@@ -11,9 +11,53 @@ Docker build context are also in this directory; run `fly deploy --ha=false --no
 * `npm run test:bdd` – executable Cucumber acceptance scenarios (also run in GitHub Actions).
 * https://medium.com/rahasak/container-vulnerability-scan-with-syft-and-grype-f4ec9cd4d7f1
 
-The Docker image does not contain production credentials. Supply `DATABASE_URL` (admin/migrations),
-`RESERVATION_DATABASE_URL` (role `reservation_service`), `AUTH_DATABASE_URL`
-(role `auth_service`) and `PORT` through the deployment environment or a protected runtime env file. The container never gets the admin URL; role passwords are set by the CI deploy job (`scripts/set-role-passwords.cjs`).
+### Environment variables
+
+The application does not include credentials in its Docker image. Set local
+development values in the protected `config/env.LOCAL` file (used by the
+project's local startup scripts), or supply them through your IDE or shell.
+Never commit secrets or use the example placeholders below as actual values.
+
+Generate a fresh secret value with Node.js for each secret:
+
+```sh
+node -p "require('node:crypto').randomBytes(32).toString('base64url')"
+```
+
+Required by the authentication endpoints in every environment:
+
+| Variable | Purpose |
+|---|---|
+| `AUTH_JWT_SECRET` | Signs login JWTs. Use an independently generated secret of at least 32 bytes. |
+| `ACTIVE_KEY_ID` | Identifier of the active master key, for example `key1`. |
+| `APP_MASTER_KEYS` | Comma-separated key ring in `keyId:base64urlKey` format. Each decoded key must contain at least 32 bytes; the active ID must be present. |
+
+For example, generate two separate random values and configure:
+
+```dotenv
+AUTH_JWT_SECRET=<first-generated-value>
+ACTIVE_KEY_ID=key1
+APP_MASTER_KEYS=key1:<second-generated-value>
+```
+
+Keep old entries in `APP_MASTER_KEYS` during key rotation so existing encrypted
+contact details and blind indexes remain readable/searchable. Treat the JWT
+secret and all master keys as credentials. In `PROD`, configure them as
+protected runtime secrets, such as Fly.io secrets, not in a checked-in file.
+
+| Variable | Required when | Purpose |
+|---|---|---|
+| `NODE_ENV` | Optional locally; set to `PROD` in production | `PROD` selects database repositories and disables returning the email verification token. The check is case-insensitive. Other values, including `LOCAL` and `test`, select in-memory repositories. |
+| `PORT` | Optional | HTTP port; defaults to `3000`. |
+| `AUTH_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `auth_service` role, restricted to the `auth` schema. |
+| `RESERVATION_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `reservation_service` role. |
+| `DATABASE_URL` | Deployment/migration environment | PostgreSQL admin connection used to apply migrations; it is not passed to the running application container. |
+
+The local `config/env.LOCAL` already supplies database URLs, `NODE_ENV`, and
+`PORT`; add the three authentication settings above to use auth endpoints
+locally. A production email-delivery provider is not configured yet, so
+`POST /auth/register` intentionally returns `503` in `PROD` until email
+verification can actually be delivered.
 
 When `NODE_ENV` is not `PROD`, reservations use a shared in-memory repository:
 they are visible to subsequent requests in the same server process but are lost
@@ -111,6 +155,32 @@ when the server restarts. Each server process has its own separate data.
   * Lists all endpoints as links with `rel` and `href`, e.g.
     `{"rel":"urn:reservation","href":"http://<host>:3000/reservations/{id}"}`.
   * Path parameters are written as URI templates (`{id}`, `{tableId}`, `{taskId}`).
+
+### Authentication endpoints
+
+* `POST /auth/register`
+  * Requires `name` and `email`. It creates an unverified `USER` without a
+    password or phone number; request-provided roles are ignored.
+  * Success: `201` with a public pending-user profile and a one-time email
+    verification token. The token is returned only outside `PROD` until an email
+    delivery provider is configured; registration returns `503` in `PROD`.
+  * Duplicate email addresses return `409`; invalid input returns `400`.
+* `POST /auth/verify`
+  * Completes registration using `verificationToken`, `phone`, and `password`.
+    The token is single-use and expires after 24 hours.
+  * Success: `200` with a one-hour JWT and the public user profile. The account
+    is verified and signed in immediately; phone verification is not implied.
+  * Invalid or expired tokens return `401`; invalid input returns `400`.
+* `POST /auth/login`
+  * Requires `email` and `password`.
+  * Only verified accounts can sign in. Success: `200` with a signed HS256 JWT
+    and the public user profile. Invalid credentials return `401`.
+* `GET /auth/verify`
+  * Requires `Authorization: Bearer <token>`.
+  * Success: `200` with the current public user profile. Missing, invalid, or
+    expired tokens return `401`.
+  * This verifies the login JWT; it does not verify ownership of the email
+    address or phone number. Logout and early token revocation are not implemented.
 
 ### Reservation endpoints
 
@@ -224,3 +294,6 @@ The deployment pipeline runs `prisma generate` and `prisma migrate deploy` befor
 ### Needed secrets for fly.io runtime
 * `AUTH_DATABASE_URL` – connection string for the `auth_service` role.
 * `RESERVATION_DATABASE_URL` – connection string for the `reservation_service` role.
+* `AUTH_JWT_SECRET` – independently generated value of at least 32 bytes for signing JWTs.
+* `ACTIVE_KEY_ID` – identifier of the active application master key.
+* `APP_MASTER_KEYS` – protected key ring containing the active key and any retained keys needed to read existing data.

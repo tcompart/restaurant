@@ -10,6 +10,7 @@ import {
 } from "./reservation/reservation.routes";
 import {changeTableStatusRoute, getTablesRoute} from "./table/table.routes";
 import {completeReservationTaskRoute, getReservationTasksRoute} from "./reservationTask/reservation.task.routes";
+import {completeRegistrationRoute, loginRoute, registerRoute, verifyTokenRoute} from "./auth/auth.routes";
 import TableInitializationService from "./table/table.initialization.service";
 require('node:events').EventEmitter.defaultMaxListeners = 15;
 
@@ -36,6 +37,10 @@ let shuttingDown = false;
 app.get('/', (_req: any, res: any) => {
   res.setHeader('Content-Type', 'application/json;charset=utf-8');
   res.send(new ResponseBody([
+      new Link("urn:register", host + "/auth/register"),
+      new Link("urn:completeRegistration", host + "/auth/verify"),
+      new Link("urn:login", host + "/auth/login"),
+      new Link("urn:verifyToken", host + "/auth/verify"),
       new Link("urn:addReservation", host + "/reservations"),
       new Link("urn:reservations", host + "/reservations"),
       new Link("urn:reservationAvailability", host + "/reservations/availability"),
@@ -48,6 +53,11 @@ app.get('/', (_req: any, res: any) => {
       new Link("urn:completeReservationTask", host + "/tables/tasks/{taskId}/complete")
   ]));
 })
+
+app.post('/auth/register', registerRoute());
+app.post('/auth/verify', completeRegistrationRoute());
+app.post('/auth/login', loginRoute());
+app.get('/auth/verify', verifyTokenRoute());
 
 app.post('/reservations', createReservationRoute());
 app.get('/reservations/availability', createAvailabilityRoute());

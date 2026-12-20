@@ -135,6 +135,22 @@ describe("migration to the table event stream", () => {
         });
     });
 
+    test("user migration permits multiple pending registrations without passwords or phone numbers", async () => {
+        await withClient(databaseUrl(database), async client => {
+            await applyMigrations(client, MIGRATIONS.filter(name => name <= USER_MANAGEMENT_MIGRATION));
+            const result = await client.query(
+                `INSERT INTO "auth"."User" ("id", "name", "emailEnc", "emailHash", "updatedAt")
+                 VALUES ('user1', 'First', 'encrypted1', 'hash1', now()),
+                        ('user2', 'Second', 'encrypted2', 'hash2', now())
+                 RETURNING "phoneEnc", "phoneHash", "passwordHash", "is_verified"`
+            );
+            expect(result.rows).toEqual([
+                {phoneEnc: null, phoneHash: null, passwordHash: null, is_verified: false},
+                {phoneEnc: null, phoneHash: null, passwordHash: null, is_verified: false},
+            ]);
+        });
+    });
+
     describe("on a database with the former schema, tables and events", () => {
         const tables: LegacyTable[] = [
             // No history at all.
