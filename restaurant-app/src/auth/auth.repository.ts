@@ -163,7 +163,7 @@ export class DatabaseUserRepository implements AuthenticationRepository {
                 const verification = await transaction.verificationToken.findUnique({
                     where: {token: tokenHash}
                 });
-                if (!verification || verification.type !== "EMAIL_VERIFY" || verification.expiresAt <= now) {
+                if (verification?.type !== "EMAIL_VERIFY" || verification.expiresAt <= now) {
                     return undefined;
                 }
 
