@@ -337,8 +337,8 @@ function computeTotpStep(secret: Buffer, step: number): string {
     const counter = Buffer.alloc(8);
     counter.writeBigUInt64BE(BigInt(step));
     const hmac = createHmac('sha1', secret).update(counter).digest();
+    const offset = hmac.at(-1)! & 0x0f;
     // noinspection DuplicatedCode - the following code is duplicated in security.test.ts for testing purposes
-    const offset = hmac[hmac.length - 1]! & 0x0f;
     const binary =
         ((hmac[offset]! & 0x7f) << 24) |
         ((hmac[offset + 1]! & 0xff) << 16) |

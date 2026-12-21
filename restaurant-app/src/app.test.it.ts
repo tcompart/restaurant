@@ -26,6 +26,22 @@ describe('Restaurant', () => {
     expect(result.body).toStrictEqual({
       "links": [
         {
+          "href": `http://${host}:3000/auth/register`,
+          "rel": "urn:register",
+        },
+        {
+          "href": `http://${host}:3000/auth/verify`,
+          "rel": "urn:completeRegistration",
+        },
+        {
+          "href": `http://${host}:3000/auth/login`,
+          "rel": "urn:login",
+        },
+        {
+          "href": `http://${host}:3000/auth/verify`,
+          "rel": "urn:verifyToken",
+        },
+        {
           "href": `http://${host}:3000/reservations`,
           "rel": "urn:addReservation",
         },
@@ -74,7 +90,9 @@ describe('Restaurant', () => {
         .expect('Content-Type', /json/)
         .expect(200)
         .then(res => {
-          expect(res.body.links[0].rel).toBe("urn:addReservation");
+          expect(res.body.links).toEqual(expect.arrayContaining([
+            expect.objectContaining({rel: "urn:addReservation"})
+          ]));
         });
   });
 

@@ -20,9 +20,11 @@ const bodyParser = require('body-parser')
 import os from "node:os";
 import {closeDatabaseConnections, getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
 import {getPort, isProduction} from "./bootstrap/environment";
+import {frontendCors} from "./http/frontend-cors";
 
 const app = express()
 app.disable("x-powered-by");
+app.use(frontendCors);
 app.use(bodyParser.json())
 const port = getPort();
 

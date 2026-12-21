@@ -7,8 +7,9 @@ import {
     InvalidTokenError,
     VerificationDeliveryUnavailableError
 } from "./auth.errors";
-import {SecurityCodec} from "./security";
+import {SecurityCodec} from "./encryption/security";
 import {AuthenticatedUser, NewPendingUser, PendingUser, User, UserRole} from "./user";
+import {EmailNotifier} from "./notifier/notifier.types";
 
 const TOKEN_LIFETIME_SECONDS = 60 * 60;
 const EMAIL_VERIFICATION_LIFETIME_MS = 24 * 60 * 60 * 1000;
@@ -44,7 +45,11 @@ export interface LoginInput {
 
 export interface RegistrationResult {
     user: PendingUser;
-    verificationToken: string;
+}
+
+export interface VerificationDelivery {
+    notifier: EmailNotifier;
+    pageUrl: string;
 }
 
 export class AuthService {
@@ -52,7 +57,7 @@ export class AuthService {
         private readonly repository: AuthenticationRepository,
         private readonly codec: SecurityCodec,
         private readonly jwtSecret: string,
-        private readonly canReturnVerificationToken = process.env.NODE_ENV?.trim().toUpperCase() !== "PROD"
+        private readonly getVerificationDelivery?: () => VerificationDelivery
     ) {
         if (Buffer.byteLength(jwtSecret) < 32) {
             throw new Error("AUTH_JWT_SECRET must be at least 32 bytes");
@@ -60,9 +65,10 @@ export class AuthService {
     }
 
     async register(input: RegisterInput): Promise<RegistrationResult> {
-        if (!this.canReturnVerificationToken) {
+        if (!this.getVerificationDelivery) {
             throw new VerificationDeliveryUnavailableError();
         }
+        const delivery = this.getVerificationDelivery();
 
         const registration = this.validateRegistration(input);
         const emailHashes = this.codec.emailHashCandidates(registration.email);
@@ -81,9 +87,25 @@ export class AuthService {
             new Date(Date.now() + EMAIL_VERIFICATION_LIFETIME_MS)
         );
 
+        const verificationUrl = new URL(delivery.pageUrl);
+        verificationUrl.hash = new URLSearchParams({token: rawToken}).toString();
+        const url = verificationUrl.toString();
+        const safeUrl = url.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+            .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+        try {
+            await delivery.notifier.sendVerificationEmail({
+                toEmail: registration.email,
+                subject: "Bitte bestätige deine E-Mail-Adresse",
+                text: `Schließe deine Registrierung über diesen Link ab: ${url}\n\nBestätigungscode: ${rawToken}`,
+                html: `<p>Schließe deine Registrierung über diesen Link ab:</p><p><a href="${safeUrl}">Registrierung abschließen</a></p><p>Bestätigungscode: ${rawToken}</p>`
+            });
+        } catch (error) {
+            console.error("Verification email delivery failed.", error);
+            throw new VerificationDeliveryUnavailableError();
+        }
+
         return {
-            user: this.toPendingUser(user),
-            verificationToken: rawToken
+            user: this.toPendingUser(user)
         };
     }
 

@@ -1,6 +1,6 @@
 import {someUserId} from "../auth/auth.test.fixture";
 import {InMemoryAuthenticationRepository} from "../auth/auth.repository";
-import {closeDatabaseConnections, getAuthRepository, getReservationRepository, getTableEventStore} from "./service-injection";
+import {closeDatabaseConnections, getAuthPrismaClient, getAuthRepository, getReservationRepository, getTableEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
@@ -72,6 +72,24 @@ describe('service-injection', () => {
       }
       expect(getTableEventStore()).toBeDefined();
       await closeDatabaseConnections();
+    });
+  });
+
+  test('closes initialized clients and permits repeated cleanup', async () => {
+    await withEnv({NODE_ENV: 'test'}, async () => {
+      await closeDatabaseConnections();
+      const client = getAuthPrismaClient();
+      const disconnect = jest.spyOn(client, '$disconnect');
+      try {
+        await closeDatabaseConnections();
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        await closeDatabaseConnections();
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        expect(getAuthPrismaClient()).not.toBe(client);
+      } finally {
+        disconnect.mockRestore();
+        await closeDatabaseConnections();
+      }
     });
   });
 

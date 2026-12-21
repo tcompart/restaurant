@@ -1,5 +1,5 @@
 import {NextFunction, Request, Response} from "express";
-import {getAuthJwtSecret, getAuthRepository, getSecurityCodec} from "../bootstrap/service-injection";
+import {getAuthJwtSecret, getAuthRepository, getSecurityCodec, getVerificationDelivery} from "../bootstrap/service-injection";
 import {AuthController} from "./auth.controller";
 import {AuthError, InvalidAuthRequestError, InvalidTokenError} from "./auth.errors";
 import {AuthService} from "./auth.service";
@@ -12,7 +12,7 @@ export function getAuthController(
     codec = getSecurityCodec(),
     jwtSecret = getAuthJwtSecret()
 ): AuthController {
-    return new AuthController(new AuthService(repository, codec, jwtSecret));
+    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

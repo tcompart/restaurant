@@ -6,16 +6,21 @@ import {
     ReservationRepository
 } from "../reservation/reservation.repository";
 import {AuthenticationRepository, DatabaseUserRepository, InMemoryAuthenticationRepository} from "../auth/auth.repository";
-import {createKeyRingFromEnv, createSecurityCodec, SecurityCodec} from "../auth/security";
+import {createKeyRingFromEnv, createSecurityCodec, SecurityCodec} from "../auth/encryption/security";
 import {isProduction} from "./environment";
 import {PrismaClient} from "@prisma/client";
 import {createAuthPrismaClient, createPrismaClient} from "../prisma/client";
 import {Configuration, Default} from "../configuration/configuration";
+import {createMailerSendNotifier} from "../auth/notifier/mailsender.notifier";
+import {createMailpitNotifier} from "../auth/notifier/mailpit.notifier";
+import type {VerificationDelivery} from "../auth/auth.service";
+import {VerificationDeliveryUnavailableError} from "../auth/auth.errors";
 
 const reservationRepository = new InMemoryReservationRepository()
 const inMemoryTableEventStore = new InMemoryEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
 const inMemoryAuthenticationRepository = new InMemoryAuthenticationRepository();
+const MAILERSEND_FROM_EMAIL = "noreply@test-51ndgwveow5lzqx8.mlsender.net";
 let databaseUserRepository: DatabaseUserRepository | undefined;
 let securityCodec: SecurityCodec | undefined;
 
@@ -62,7 +67,7 @@ export async function closeDatabaseConnections(): Promise<void> {
     databaseRepositories = undefined;
     authPrismaClient = undefined;
     databaseUserRepository = undefined;
-    await Promise.all(clients.map(client => client?.$disconnect()));
+    await Promise.all(clients.filter(client => client !== undefined).map(client => client.$disconnect()));
 }
 
 export function getReservationRepository(): ReservationRepository {
@@ -93,6 +98,46 @@ export function getAuthJwtSecret(): string {
         throw new Error("AUTH_JWT_SECRET must be set to a value of at least 32 bytes");
     }
     return secret;
+}
+
+export function getVerificationDelivery(): VerificationDelivery {
+    const production = isProduction();
+    const provider = production ? "mailersend" : process.env.EMAIL_PROVIDER?.trim() || "mailpit";
+    const pageUrl = production
+        ? "https://app.nicoco.de/verifizierung/"
+        : process.env.VERIFICATION_PAGE_URL?.trim() || "http://localhost:3000/verifizierung/";
+
+    const url = verificationPageUrl(pageUrl);
+    if (provider === "mailpit") {
+        return {notifier: createMailpitNotifier(), pageUrl: url.toString()};
+    }
+    if (provider === "mailersend") {
+        const apiToken = process.env.MAILERSEND_API_TOKEN?.trim();
+        if (!apiToken || (!production && !process.env.VERIFICATION_PAGE_URL?.trim())) {
+            throw new VerificationDeliveryUnavailableError();
+        }
+        return {
+            notifier: createMailerSendNotifier({apiToken, fromEmail: MAILERSEND_FROM_EMAIL, fromName: "Restaurant"}),
+            pageUrl: url.toString()
+        };
+    }
+    throw new Error(`Unknown EMAIL_PROVIDER: ${provider}`);
+}
+
+function verificationPageUrl(pageUrl: string): URL {
+    let url: URL;
+    try {
+        url = new URL(pageUrl);
+    } catch {
+        throw new Error("VERIFICATION_PAGE_URL must be an absolute URL");
+    }
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) {
+        throw new Error("VERIFICATION_PAGE_URL must be an HTTP(S) URL without credentials or a fragment");
+    }
+    if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+        throw new Error("VERIFICATION_PAGE_URL must use HTTPS except on localhost");
+    }
+    return url;
 }
 
 let configuration: Configuration | undefined;

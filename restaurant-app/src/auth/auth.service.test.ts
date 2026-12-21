@@ -1,7 +1,8 @@
 import {randomBytes} from "node:crypto";
 import jwt from "jsonwebtoken";
-import {createKeyRingFromEnv, createSecurityCodec} from "./security";
+import {createKeyRingFromEnv, createSecurityCodec} from "./encryption/security";
 import {AuthService} from "./auth.service";
+import {MailMessage} from "./notifier/notifier.types";
 import {InMemoryAuthenticationRepository} from "./auth.repository";
 import {
     AccountAlreadyExistsError,
@@ -17,6 +18,7 @@ describe("AuthService", () => {
     let repository: InMemoryAuthenticationRepository;
     let service: AuthService;
     let codec: ReturnType<typeof createSecurityCodec>;
+    let messages: MailMessage[];
 
     beforeEach(() => {
         repository = new InMemoryAuthenticationRepository();
@@ -24,7 +26,11 @@ describe("AuthService", () => {
             ACTIVE_KEY_ID: "test",
             APP_MASTER_KEYS: `test:${masterKey}`
         }));
-        service = new AuthService(repository, codec, jwtSecret);
+        messages = [];
+        service = new AuthService(repository, codec, jwtSecret, () => ({
+            pageUrl: "http://localhost:3000/verifizierung/",
+            notifier: {sendVerificationEmail: async message => { messages.push(message); }}
+        }));
     });
 
     const registration = {
@@ -32,8 +38,18 @@ describe("AuthService", () => {
         email: "  Alex@example.com "
     };
 
+    async function register(input = registration) {
+        const result = await service.register(input);
+        const message = messages.at(-1);
+        const link = message?.text.match(/http:\/\/\S+/)?.[0];
+        if (!link) throw new Error("Verification email did not contain a link");
+        const verificationToken = new URLSearchParams(new URL(link).hash.slice(1)).get("token");
+        if (!verificationToken) throw new Error("Verification link did not contain a token");
+        return {...result, verificationToken};
+    }
+
     async function completeRegistration() {
-        const pending = await service.register(registration);
+        const pending = await register();
         const result = await service.completeRegistration({
             verificationToken: pending.verificationToken,
             phone: "+1 (555) 123-4567",
@@ -43,7 +59,7 @@ describe("AuthService", () => {
     }
 
     it("creates an unverified user with encrypted email and a one-time verification token", async () => {
-        const result = await service.register(registration);
+        const result = await register();
         const storedUser = await repository.findByEmailHashes(codec.emailHashCandidates(registration.email));
 
         expect(result.user).toMatchObject({
@@ -53,6 +69,9 @@ describe("AuthService", () => {
             is_verified: false
         });
         expect(result.verificationToken).toEqual(expect.any(String));
+        expect(messages[0]?.toEmail).toBe("Alex@example.com");
+        expect(messages[0]?.text).toContain(result.verificationToken);
+        expect(messages[0]?.html).toContain("http://localhost:3000/verifizierung/#token=");
         expect(storedUser?.emailEnc).toMatch(/^v1:test:/);
         expect(storedUser?.emailHash).toBe(codec.emailHash("alex@example.com"));
         expect(storedUser?.phoneEnc).toBeNull();
@@ -81,7 +100,7 @@ describe("AuthService", () => {
     it.each(["user@example.com", "user@sub.example.com", "user+myself@example.com", "user.someone@example.com", "user@.example.com", ".@a.b"])(
         "accepts the existing email format %s",
         async email => {
-            await expect(service.register({...registration, email})).resolves.toHaveProperty("verificationToken");
+            await expect(register({...registration, email})).resolves.toHaveProperty("verificationToken");
         }
     );
 
@@ -95,7 +114,7 @@ describe("AuthService", () => {
     });
 
     it("requires email verification before login and issues a one-hour JWT after completion", async () => {
-        const pending = await service.register(registration);
+        const pending = await register();
         await expect(service.login({
             email: "alex@example.com",
             password: "A-secure-test-password"
@@ -129,7 +148,7 @@ describe("AuthService", () => {
     });
 
     it("consumes the verification token after successful registration", async () => {
-        const pending = await service.register(registration);
+        const pending = await register();
         const completion = {
             verificationToken: pending.verificationToken,
             phone: "+1 (555) 123-4567",
@@ -142,7 +161,7 @@ describe("AuthService", () => {
 
     it("keeps a valid verification token when the chosen phone number is already in use", async () => {
         await completeRegistration();
-        const secondRegistration = await service.register({
+        const secondRegistration = await register({
             name: "Jordan Example",
             email: "jordan@example.com"
         });
@@ -161,7 +180,7 @@ describe("AuthService", () => {
     });
 
     it("allows only one concurrent completion of an email verification token", async () => {
-        const pending = await service.register(registration);
+        const pending = await register();
         const completion = {
             verificationToken: pending.verificationToken,
             phone: "+1 (555) 123-4567",
@@ -231,11 +250,27 @@ describe("AuthService", () => {
     });
 
     it("does not create accounts when email delivery is unavailable", async () => {
-        const productionService = new AuthService(repository, codec, jwtSecret, false);
+        const productionService = new AuthService(repository, codec, jwtSecret);
 
         await expect(productionService.register(registration))
             .rejects.toBeInstanceOf(VerificationDeliveryUnavailableError);
         await expect(repository.findByEmailHashes(codec.emailHashCandidates(registration.email)))
             .resolves.toBeUndefined();
+    });
+
+    it("reports failed email delivery without returning a successful registration", async () => {
+        service = new AuthService(repository, codec, jwtSecret, () => ({
+            pageUrl: "http://localhost:3000/verifizierung/",
+            notifier: {sendVerificationEmail: async () => { throw new Error("MailerSend unavailable"); }}
+        }));
+        const log = jest.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            await expect(service.register(registration)).rejects.toBeInstanceOf(VerificationDeliveryUnavailableError);
+            expect(log).toHaveBeenCalled();
+            await expect(repository.findByEmailHashes(codec.emailHashCandidates(registration.email)))
+                .resolves.toBeDefined();
+        } finally {
+            log.mockRestore();
+        }
     });
 });

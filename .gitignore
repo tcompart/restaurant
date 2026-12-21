@@ -1,4 +1,5 @@
 **/config/env.PROD
+**/config/env.local.secrets
 node_modules
 coverage
 dist

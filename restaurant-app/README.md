@@ -6,6 +6,11 @@ Restaurant [![Quality Gate Status](https://sonarcloud.io/api/project_badges/meas
 Run the following commands from `restaurant-app/`. The Fly.io configuration and
 Docker build context are also in this directory; run `fly deploy --ha=false --no-public-ips` from here.
 
+* `npm run dev` – local backend at `http://localhost:8080`, using in-memory
+  repositories; it generates the Prisma client but needs no database or
+  migration. Data is lost on restart.
+  Browser access from `http://localhost:3000` is enabled only in `LOCAL`.
+  Local registration uses Mailpit by default; start it as described below.
 * `npm run build`
 * `npm test`
 * `npm run test:bdd` – executable Cucumber acceptance scenarios (also run in GitHub Actions).
@@ -14,8 +19,8 @@ Docker build context are also in this directory; run `fly deploy --ha=false --no
 ### Environment variables
 
 The application does not include credentials in its Docker image. Set local
-development values in the protected `config/env.LOCAL` file (used by the
-project's local startup scripts), or supply them through your IDE or shell.
+development values in the ignored `config/env.local.secrets` file (used by
+`npm run dev`), or supply them through your IDE or shell.
 Never commit secrets or use the example placeholders below as actual values.
 
 Generate a fresh secret value with Node.js for each secret:
@@ -47,17 +52,73 @@ protected runtime secrets, such as Fly.io secrets, not in a checked-in file.
 
 | Variable | Required when | Purpose |
 |---|---|---|
-| `NODE_ENV` | Optional locally; set to `PROD` in production | `PROD` selects database repositories and disables returning the email verification token. The check is case-insensitive. Other values, including `LOCAL` and `test`, select in-memory repositories. |
+| `NODE_ENV` | Optional locally; set to `PROD` in production | `PROD` selects database repositories and MailerSend. The check is case-insensitive. Other values, including `LOCAL` and `test`, select in-memory repositories. |
 | `PORT` | Optional | HTTP port; defaults to `3000`. |
 | `AUTH_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `auth_service` role, restricted to the `auth` schema. |
 | `RESERVATION_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `reservation_service` role. |
 | `DATABASE_URL` | Deployment/migration environment | PostgreSQL admin connection used to apply migrations; it is not passed to the running application container. |
 
 The local `config/env.LOCAL` already supplies database URLs, `NODE_ENV`, and
-`PORT`; add the three authentication settings above to use auth endpoints
-locally. A production email-delivery provider is not configured yet, so
-`POST /auth/register` intentionally returns `503` in `PROD` until email
-verification can actually be delivered.
+`PORT`; add the three authentication settings above to `config/env.local.secrets`
+or your environment to use auth endpoints locally.
+
+#### Local verification emails
+
+Start the local Mailpit service separately:
+
+```sh
+docker compose up -d mailpit
+```
+
+Mailpit listens only on `127.0.0.1`: SMTP on port `1025` and its inbox at
+http://localhost:8025. It captures messages locally and does not send them to
+real recipients. `npm run dev` selects it by default without SMTP credentials;
+the default verification page is `http://localhost:3000/verifizierung/`.
+Set `VERIFICATION_PAGE_URL` if the frontend uses a different address. Keep the
+backend running while using the link.
+
+With Mailpit running, the SMTP registration integration test can be run with
+`RUN_MAILPIT_INTEGRATION=true npm exec -- jest --runInBand --coverage=false src/auth/notifier/mailpit.test.it.ts`.
+It creates a test message in the Mailpit inbox.
+
+To explicitly use MailerSend's HTTP API instead, configure the following in
+the ignored `config/env.local.secrets` (or your IDE/shell). `config/env.LOCAL`
+is tracked, so do **not** put credentials there:
+
+```dotenv
+EMAIL_PROVIDER=mailersend
+MAILERSEND_API_TOKEN=<your-mailersend-api-token>
+VERIFICATION_PAGE_URL=http://localhost:3000/verifizierung/
+```
+
+MailerSend must authorize the sender domain and recipient; sandbox domains may
+restrict recipients. Start the frontend separately on port 3000. Both providers
+send a link with the token in its fragment and the token as text for manual
+entry. A `201` means the selected provider accepted the message, not that it
+was delivered to a real mailbox. The API does not return the token.
+
+If delivery fails, the endpoint responds with `503`, but the pending user is
+already stored. Resending is not implemented yet; for local testing, restart the
+backend to clear the in-memory data before retrying. Do not restart between
+receiving the email and completing registration: that also invalidates the token.
+
+#### Production verification emails
+
+In `PROD`, MailerSend is always used with sender name `Restaurant` and
+verification page `https://app.nicoco.de/verifizierung/`. Set
+`MAILERSEND_API_TOKEN` as a Fly.io runtime secret. Both local MailerSend
+and production use the fixed sender address
+`noreply@test-51ndgwveow5lzqx8.mlsender.net`; `MAILERSEND_FROM_EMAIL`
+is ignored. The test domain is limited to 100 emails and two distinct
+recipients. Moving to a verified domain requires changing this address.
+`EMAIL_PROVIDER` and `VERIFICATION_PAGE_URL` apply only outside `PROD`. The
+backend permits browser requests from `https://app.nicoco.de` in `PROD`.
+
+**Rollout limitation:** If delivery fails, the message is lost, or the link
+expires after 24 hours, the pending user remains in PostgreSQL and cannot
+register again with the same email address. A resend/recovery flow is not yet
+implemented; restarting the backend does not resolve this in production.
+Do not treat registration as operationally complete until recovery is available.
 
 When `NODE_ENV` is not `PROD`, reservations use a shared in-memory repository:
 they are visible to subsequent requests in the same server process but are lost
@@ -123,7 +184,7 @@ when the server restarts. Each server process has its own separate data.
 ## HTTP API overview
 
 * Base URLs in this project are relative to the running server, for example
-  `http://localhost:3000` in local development.
+  `http://localhost:8080` when started with `npm run dev`.
 * Unless otherwise stated, successful responses return JSON and failed
   validation requests return `400 Bad request.`.
 
@@ -153,7 +214,7 @@ when the server restarts. Each server process has its own separate data.
 
 * `GET /`
   * Lists all endpoints as links with `rel` and `href`, e.g.
-    `{"rel":"urn:reservation","href":"http://<host>:3000/reservations/{id}"}`.
+    `{"rel":"urn:reservation","href":"http://<host>:8080/reservations/{id}"}`.
   * Path parameters are written as URI templates (`{id}`, `{tableId}`, `{taskId}`).
 
 ### Authentication endpoints
@@ -161,9 +222,9 @@ when the server restarts. Each server process has its own separate data.
 * `POST /auth/register`
   * Requires `name` and `email`. It creates an unverified `USER` without a
     password or phone number; request-provided roles are ignored.
-  * Success: `201` with a public pending-user profile and a one-time email
-    verification token. The token is returned only outside `PROD` until an email
-    delivery provider is configured; registration returns `503` in `PROD`.
+  * Success: `201` with a public pending-user profile. The verification token
+    is sent by email and is not included in the response. Registration returns
+    `503` when delivery is not configured or fails.
   * Duplicate email addresses return `409`; invalid input returns `400`.
 * `POST /auth/verify`
   * Completes registration using `verificationToken`, `phone`, and `password`.
@@ -277,7 +338,6 @@ when the server restarts. Each server process has its own separate data.
   are `SET_UP` and not occupied by another reservation.
 * If a guard is violated, the task remains open and the request is rejected.
 
-
 ## CI/CD (GitHub Actions)
 
 On GitHub, the `build.yml` workflow runs on every push and pull request. It builds the Docker image with the required secrets, runs unit tests and BDD scenarios, and deploys to Fly.io if the branch is `main`. The workflow uses a local PostgreSQL database for testing and migration deployment.
@@ -297,3 +357,4 @@ The deployment pipeline runs `prisma generate` and `prisma migrate deploy` befor
 * `AUTH_JWT_SECRET` – independently generated value of at least 32 bytes for signing JWTs.
 * `ACTIVE_KEY_ID` – identifier of the active application master key.
 * `APP_MASTER_KEYS` – protected key ring containing the active key and any retained keys needed to read existing data.
+* `MAILERSEND_API_TOKEN` – MailerSend API token with permission to send from the configured domain.
