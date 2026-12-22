@@ -20,7 +20,7 @@ export function frontendCors(req: Request, res: Response, next: NextFunction): v
     }
     res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
     if (req.method === "OPTIONS") {
-        res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS");
         res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type");
         res.sendStatus(204);
         return;

@@ -8,15 +8,31 @@ import {InMemoryEventStore} from "./table/history/event.repository";
 import {storeTable} from "./table/table.test.fixture";
 import TableInitializationService from "./table/table.initialization.service";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
+import {AuthController} from "./auth/auth.controller";
+import {AuthService} from "./auth/auth.service";
+import {InMemoryAuthenticationRepository} from "./auth/auth.repository";
+import {createKeyRingFromEnv, createSecurityCodec} from "./auth/encryption/security";
+import * as authRoutes from "./auth/auth.routes";
 
 describe('Restaurant', () => {
 
   let host = os.hostname().toLowerCase();
 
   beforeEach(async () => {
+    const codec = createSecurityCodec(createKeyRingFromEnv({
+      ACTIVE_KEY_ID: "test",
+      APP_MASTER_KEYS: `test:${Buffer.alloc(32, 1).toString("base64url")}`
+    }));
+    const controller = new AuthController(new AuthService(
+        new InMemoryAuthenticationRepository(), codec, "test-secret-with-at-least-32-bytes"
+    ));
+    jest.spyOn(controller, "verifyToken").mockResolvedValue({id: someUserId, name: "Test", roles: ["STAFF"]});
+    jest.spyOn(authRoutes, "getAuthController").mockReturnValue(controller);
     await new TableInitializationService(getTableEventStore())
         .initializeTables(getConfiguration().tables);
   });
+
+  afterEach(() => jest.restoreAllMocks());
 
   test('says Hello World', async () => {
     const result = await request(app)
@@ -104,6 +120,7 @@ describe('Restaurant', () => {
     };
     await request(app)
       .post('/reservations')
+      .auth("test", {type: "bearer"})
       .send(reservation)
       .expect(400)
       .expect('Bad request.');
@@ -117,6 +134,7 @@ describe('Restaurant', () => {
     };
     await request(app)
       .post('/reservations')
+      .auth("test", {type: "bearer"})
       .send(reservation)
       .expect(201)
       .expect(res => expect(res.body).toEqual({
@@ -129,15 +147,16 @@ describe('Restaurant', () => {
   test('confirms and cancels a reservation through the HTTP API', async () => {
     const created = await request(app)
       .post('/reservations')
+      .auth("test", {type: "bearer"})
       .send({at: "2023-08-30 12:00", userId: someUserId, quantity: 1})
       .expect(201);
     const id = created.body.id;
 
-    await request(app).patch(`/reservations/${id}/status`).send({status: "CONFIRMED"}).expect(200);
-    await request(app).patch(`/reservations/${id}/status`).send({status: "CANCELLED"}).expect(200);
-    await request(app).patch(`/reservations/${id}/status`).send({status: "CONFIRMED"}).expect(409);
+    await request(app).patch(`/reservations/${id}/status`).auth("test", {type: "bearer"}).send({status: "CONFIRMED"}).expect(200);
+    await request(app).patch(`/reservations/${id}/status`).auth("test", {type: "bearer"}).send({status: "CANCELLED"}).expect(200);
+    await request(app).patch(`/reservations/${id}/status`).auth("test", {type: "bearer"}).send({status: "CONFIRMED"}).expect(409);
 
-    const result = await request(app).get(`/reservations/${id}`).expect(200);
+    const result = await request(app).get(`/reservations/${id}`).auth("test", {type: "bearer"}).expect(200);
     expect(result.body.reservation).toMatchObject({id, status: "CANCELLED"});
   });
 
@@ -202,6 +221,7 @@ describe('Restaurant', () => {
 
       await request(app)
         .post('/reservations')
+        .auth("test", {type: "bearer"})
         .send({at: at.toISOString(), userId: someUserId, quantity: 10})
         .expect(201);
 
@@ -236,6 +256,7 @@ describe('Restaurant', () => {
 
       await request(app)
         .post('/reservations')
+        .auth("test", {type: "bearer"})
         .send({at: reservationAt.toISOString(), userId: someUserId, quantity: 10})
         .expect(201);
 

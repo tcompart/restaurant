@@ -21,6 +21,8 @@ import os from "node:os";
 import {closeDatabaseConnections, getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
 import {getPort, isProduction} from "./bootstrap/environment";
 import {frontendCors} from "./http/frontend-cors";
+import {authenticate} from "./auth/authenticate";
+import {requireRole} from "./auth/requireRole";
 
 const app = express()
 app.disable("x-powered-by");
@@ -61,16 +63,16 @@ app.post('/auth/verify', completeRegistrationRoute());
 app.post('/auth/login', loginRoute());
 app.get('/auth/verify', verifyTokenRoute());
 
-app.post('/reservations', createReservationRoute());
+app.post('/reservations', authenticate(), createReservationRoute());
 app.get('/reservations/availability', createAvailabilityRoute());
 app.get('/reservations/calendar', createCalendarRoute());
-app.get('/reservations', getReservationsRoute());
-app.get('/reservations/:id', getReservationRoute());
-app.patch('/reservations/:id/status', changeReservationStatusRoute());
-app.get('/tables', getTablesRoute());
-app.patch('/tables/:tableId/status', changeTableStatusRoute());
-app.get('/tables/tasks', getReservationTasksRoute());
-app.patch('/tables/tasks/:taskId/complete', completeReservationTaskRoute());
+app.get('/reservations', authenticate(), getReservationsRoute());
+app.get('/reservations/:id', authenticate(), getReservationRoute());
+app.patch('/reservations/:id/status', authenticate(), requireRole('STAFF', 'ADMIN'), changeReservationStatusRoute());
+app.get('/tables', authenticate(), requireRole('STAFF', 'ADMIN'), getTablesRoute());
+app.patch('/tables/:tableId/status', authenticate(), requireRole('STAFF', 'ADMIN'), changeTableStatusRoute());
+app.get('/tables/tasks', authenticate(), requireRole('STAFF', 'ADMIN'), getReservationTasksRoute());
+app.patch('/tables/tasks/:taskId/complete', authenticate(), requireRole('STAFF', 'ADMIN'), completeReservationTaskRoute());
 
 export async function startServer(tableEvents = getTableEventStore()) {
   const initializationService = new TableInitializationService(tableEvents);

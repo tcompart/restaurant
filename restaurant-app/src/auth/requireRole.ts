@@ -1,18 +1,23 @@
-import {UserRole} from "./user";
+import {NextFunction, Request, Response} from "express";
+import {AuthenticatedUser, UserRole} from "./user";
 
-/**
- * Middleware to require a specific role for accessing a route.
- * @param roles - The roles that are allowed to access the route.
- * @returns A middleware function that checks if the user has one of the required roles.
- * @param roles
- */
+declare global {
+    namespace Express {
+        interface Request {
+            user?: AuthenticatedUser;
+        }
+    }
+}
+
 export function requireRole(...roles: UserRole[]) {
-    return (req: any, res: any, next: any) => {
-        const userRoles = req.user?.roles || [];
-        const hasRole = roles.some(role => userRoles.includes(role));
-        if (!hasRole) {
+    return (req: Request, res: Response, next: NextFunction) => {
+        const user = req.user;
+        if (!user) {
+            return res.status(401).json({message: "Unauthorized"});
+        }
+        if (!roles.some(role => user.roles.includes(role))) {
             return res.status(403).json({message: "Forbidden"});
         }
-        next();
-    }
+        return next();
+    };
 }

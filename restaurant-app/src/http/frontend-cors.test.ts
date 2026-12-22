@@ -39,6 +39,17 @@ describe("frontend CORS", () => {
         expect(result.headers["access-control-allow-origin"]).toBe("https://app.nicoco.de");
     });
 
+    test("allows authenticated PATCH requests from the frontend", async () => {
+        process.env.NODE_ENV = "PROD";
+        const preflight = await request(app).options("/reservations/id/status")
+            .set("Origin", "https://app.nicoco.de")
+            .set("Access-Control-Request-Method", "PATCH")
+            .set("Access-Control-Request-Headers", "authorization,content-type");
+        expect(preflight.status).toBe(204);
+        expect(preflight.headers["access-control-allow-methods"]).toContain("PATCH");
+        expect(preflight.headers["access-control-allow-headers"]).toContain("Authorization");
+    });
+
     test.each([
         ["LOCAL", "https://example.com"],
         ["LOCAL", "https://app.nicoco.de"],

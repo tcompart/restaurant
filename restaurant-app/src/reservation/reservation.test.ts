@@ -14,8 +14,6 @@ import {InMemoryReservationRepository} from "./reservation.repository";
 import {ReservationDTO, ReservationImpl} from "./reservation";
 
 const someDate = new Date().toISOString();
-const someEmail = "my@email.com";
-const someName = 'My Name';
 
 describe('reservation', () => {
 
@@ -167,7 +165,7 @@ describe('reservation', () => {
     });
 
     it(' is should allow two reservations with less than 10 guest', async () => {
-        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
+        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration, undefined, {kind: "all"});
 
         await reservationController.post(new ReservationDTO("2023-11-12 10:00", someUserId, 4));
         await reservationController.post(new ReservationDTO("2023-11-12 19:00", someUserId, 5));
@@ -185,7 +183,7 @@ describe('reservation', () => {
     it(' is should allow two reservations with around  10 guest on two different days', async () => {
         const eventStore = new InMemoryEventStore();
         await storeTables(eventStore, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Standard", id: "1"}));
-        const reservationController = new ReservationController(database, new TableViewService(eventStore), defaultConfiguration);
+        const reservationController = new ReservationController(database, new TableViewService(eventStore), defaultConfiguration, undefined, {kind: "all"});
 
         await reservationController.post(new ReservationDTO("2023-11-11 10:00", someUserId, 8));
         await reservationController.post(new ReservationDTO("2023-11-12 19:00", someUserId, 9));
@@ -267,7 +265,7 @@ describe('reservation', () => {
         });
 
         test('changes the status of a reservation', async () => {
-            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration, undefined, {kind: "all"});
             const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someUserId, 2));
 
             await expect(controller.changeStatus(id, 'CANCELLED')).resolves.toMatchObject({id, status: 'CANCELLED'});

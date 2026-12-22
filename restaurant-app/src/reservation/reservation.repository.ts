@@ -11,20 +11,23 @@ import crypto, {randomUUID} from "node:crypto";
 import {BadRequest, UnexpectedError} from "../error/errorHandling";
 import {Prisma, PrismaClient} from "@prisma/client";
 import {createPrismaClient} from "../prisma/client";
+import {ReservationScope} from "../auth/authenticate";
+
+function createFilterQuery(scope?: ReservationScope): Record<string, any> {
+    return (scope?.kind === "own" ? {userId: scope.userId} : {})
+}
+
 
 export interface ReservationRepository {
     create(reservation: Reservation): Promise<Identifiable>
 
     reserveAtomically(tableIds: {tableId: string}[], from: Date, to: Date, decide: (existing: Reservation[]) => Reservation | null): Promise<boolean>;
 
-    read(at: Date): Promise<Reservation[]>;
-
-    // Both endpoints are inclusive; filters reservation start times.
-    read(min: Date, max: Date): Promise<Reservation[]>;
+    read(at: Date, max?: Date, scope?: ReservationScope): Promise<Reservation[]>;
 
     delete(id: string): Promise<Identifiable | null>;
 
-    findById(id: string): Promise<StoredReservation | null>;
+    findById(id: string, scope?: ReservationScope): Promise<StoredReservation | null>;
 
     changeStatus(id: string, from: ReservationStatus, to: ReservationStatus): Promise<boolean>;
 }
@@ -37,18 +40,20 @@ export class InMemoryReservationRepository extends Array<ReservationImpl> implem
         return Promise.resolve(reservationImpl);
     }
 
-    async read(at: Date, max?: Date): Promise<Reservation[]> {
+    async read(at: Date, max?: Date, scope?: ReservationScope): Promise<Reservation[]> {
+        const matchesScope = (reservation: Reservation) =>
+            scope?.kind !== "own" || reservation.userId === scope.userId;
         if (max) {
             if (at.getTime() > max.getTime()) {
                 throw new BadRequest("Start date is after end date.", "400");
             }
-            return this.filter(r => occupiesTable(r.status) && r.at >= at && r.at <= max);
+            return this.filter(r => matchesScope(r) && occupiesTable(r.status) && r.at >= at && r.at <= max);
         }
-        return this.filter(r => occupiesTable(r.status) && new Date(r.at).toDateString() === at.toDateString());
+        return this.filter(r => matchesScope(r) && occupiesTable(r.status) && new Date(r.at).toDateString() === at.toDateString());
     }
 
-    async findById(id: string): Promise<StoredReservation | null> {
-        return this.find(r => r.id === id) ?? null;
+    async findById(id: string, scope?: ReservationScope): Promise<StoredReservation | null> {
+        return this.find(r => r.id === id && (scope?.kind !== "own" || r.userId === scope.userId)) ?? null;
     }
 
     async changeStatus(id: string, from: ReservationStatus, to: ReservationStatus): Promise<boolean> {
@@ -163,7 +168,7 @@ export class DatabaseReservationRepository implements ReservationRepository {
         });
     }
 
-    async read(at: Date, max?: Date): Promise<Reservation[]> {
+    async read(at: Date, max?: Date, scope?: ReservationScope): Promise<Reservation[]> {
         if (max && at.getTime() > max.getTime()) {
             throw new BadRequest("Start date is after end date.", "400");
         }
@@ -179,14 +184,18 @@ export class DatabaseReservationRepository implements ReservationRepository {
                     lte: end,
                     gte: start
                 },
-                status: {in: [...OCCUPYING_STATUSES]}
+                status: {in: [...OCCUPYING_STATUSES]},
+                ...createFilterQuery(scope)
             },
             include: {tables: true},
         })).map(this.toReservationWithTableLinks)
     }
 
-    async findById(id: string): Promise<StoredReservation | null> {
-        const row = await this.prisma.reservation.findUnique({where: {id}, include: {tables: true}});
+    async findById(id: string, scope?: ReservationScope): Promise<StoredReservation | null> {
+        const row = await this.prisma.reservation.findUnique({
+            where: {id, ...createFilterQuery(scope)},
+            include: {tables: true}
+        });
         return row ? this.toReservationWithTableLinks(row) : null;
     }
 

@@ -6,7 +6,7 @@ import {UserRole} from "./user";
 function application(roles?: UserRole[]) {
     const app = express();
     app.use((req, _res, next) => {
-        if (roles) Object.assign(req, {user: {roles}});
+        if (roles) req.user = {id: "user", name: "User", roles};
         next();
     });
     app.get("/", requireRole("STAFF", "ADMIN"), (_req, res) => res.sendStatus(204));
@@ -23,6 +23,6 @@ describe("requireRole", () => {
     });
 
     it("rejects a request without a user", async () => {
-        await request(application()).get("/").expect(403, {message: "Forbidden"});
+        await request(application()).get("/").expect(401, {message: "Unauthorized"});
     });
 });

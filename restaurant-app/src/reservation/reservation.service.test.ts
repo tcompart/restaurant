@@ -12,6 +12,7 @@ import {ReservationDTO, ReservationImpl} from "./reservation";
 import {TimeOfDay} from "../time/timeOfDay";
 import {
     BadRequest,
+    ForbiddenError,
     ReservationNotFoundError,
     ReservationStatusChangeError,
     TooManyReservationError
@@ -21,9 +22,6 @@ const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
 
 describe('ReservationService', () => {
-
-    const someName = 'This is a name';
-    const someEmail = 'me@mail.com';
 
     describe('validateReservation', () => {
 
@@ -55,7 +53,16 @@ describe('ReservationService', () => {
 
         beforeEach(() => {
             repository = new InMemoryReservationRepository();
-            service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()), {} as Configuration, new InMemoryReservationTaskRepository());
+            service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()), {} as Configuration, new InMemoryReservationTaskRepository(), {kind: "all"});
+        });
+
+        test('does not expose reservation data without an authenticated scope', async () => {
+            const repository = new InMemoryReservationRepository();
+            const service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()),
+                {} as Configuration, new InMemoryReservationTaskRepository());
+            const at = new Date();
+            await expect(service.getReservations(at, at)).rejects.toBeInstanceOf(ForbiddenError);
+            await expect(service.getById("reservation")).rejects.toBeInstanceOf(ForbiddenError);
         });
 
         const createReservation = () => repository.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someUserId, 2));

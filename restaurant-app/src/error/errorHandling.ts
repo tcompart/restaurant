@@ -33,6 +33,14 @@ export class BadRequest extends BaseError {
     name: string;
 }
 
+export class ForbiddenError extends BaseError {
+    constructor() {
+        super("Forbidden");
+        this.message = "Forbidden";
+        this.name = "403";
+    }
+}
+
 export class TooManyReservationError extends BaseError {
     constructor() {
         super("Too many reservations");
@@ -102,6 +110,7 @@ type ErrorResponse = [errorType: abstract new (...args: never[]) => Error, statu
 
 const ERROR_RESPONSES: ReadonlyArray<ErrorResponse> = [
     [BadRequest, 400, 'Bad request.'],
+    [ForbiddenError, 403, 'Forbidden.'],
     [ReservationNotFoundError, 404, 'Reservation not found.'],
     [TooManyReservationError, 409, 'Too many reservations. Conflict.'],
     [ReservationStatusChangeError, 409, 'Reservation status cannot be changed this way.'],

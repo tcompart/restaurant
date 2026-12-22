@@ -21,11 +21,27 @@ describe('ReservationRepository', () => {
 
 
     describe('in memory', () => {
+        test('scopes reads by user without changing unfiltered occupancy reads', async () => {
+            const database = new InMemoryReservationRepository();
+            const at = new Date(2030, 0, 15, 12, 0);
+            const own = await database.create(new ReservationImpl(at, 'user-a', 2));
+            const other = await database.create(new ReservationImpl(at, 'user-b', 2));
+
+            const scope = {kind: "own" as const, userId: 'user-a'};
+            expect(Array.from(await database.read(at, at, scope))).toEqual([
+                expect.objectContaining({id: own.id})
+            ]);
+            await expect(database.findById(other.id, scope)).resolves.toBeNull();
+            await expect(database.findById(own.id, scope)).resolves.toMatchObject({id: own.id});
+            await expect(database.read(at, at, {kind: "all"})).resolves.toHaveLength(2);
+            await expect(database.read(at, at)).resolves.toHaveLength(2);
+        });
+
         test('includes both exact range bounds across days and excludes outside reservations', async () => {
             const database = new InMemoryReservationRepository();
             const from = new Date(2025, 2, 30, 12, 0);
             const to = new Date(2025, 3, 1, 12, 0);
-            for (const [at, name] of [
+            for (const [at] of [
                 [new Date(from.getTime() - 60_000), 'before'],
                 [from, 'start'],
                 [new Date(2025, 2, 31, 12, 0), 'middle'],
@@ -122,6 +138,23 @@ describe('ReservationRepository', () => {
             findMany.mockReset().mockResolvedValue([]);
             findUnique.mockReset().mockResolvedValue(null);
             updateMany.mockReset();
+        });
+
+        test('adds the user restriction to both list and individual queries', async () => {
+            const repository = new DatabaseReservationRepository(prismaStub);
+            const at = new Date(2030, 0, 15, 12, 0);
+            const scope = {kind: "own" as const, userId: 'user-a'};
+            await repository.read(at, at, scope);
+            await repository.findById('reservation-b', scope);
+
+            expect(findMany).toHaveBeenCalledWith({
+                where: {at: {gte: at, lte: at}, status: occupying, userId: 'user-a'},
+                include: {tables: true}
+            });
+            expect(findUnique).toHaveBeenCalledWith({
+                where: {id: 'reservation-b', userId: 'user-a'},
+                include: {tables: true}
+            });
         });
 
         test('changes the status only while it is still the expected one', async () => {
