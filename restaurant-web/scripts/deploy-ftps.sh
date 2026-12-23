@@ -24,7 +24,7 @@ fi
 
 # Explicit FTPS upgrades an FTP connection to TLS before authentication.
 # ssl-force rejects servers without TLS; certificate and data-channel checks remain enabled.
-lftp --norc -c"
+lftp --norc -c "
     set cmd:fail-exit yes
     set cmd:move-background no
     set ftp:ssl-force yes
@@ -34,7 +34,7 @@ lftp --norc -c"
     set ssl:verify-certificate yes
     set net:max-retries 2
     set net:timeout 30
-    open --env-password --user \"$FTPS_USER\" -p 21 \"ftp://$FTPS_HOST\"
+    open --env-password --user \"$FTPS_USER\" -p 21 \"$FTPS_HOST\"
     cd /app.nicoco.de
     mirror --reverse --delete --transfer-all --no-perms out .
 "

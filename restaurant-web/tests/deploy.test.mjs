@@ -30,7 +30,7 @@ test("deployment validates the export and configures verified FTPS synchronizati
     for (const file of ["index.html", "anmeldung/index.html", "registrierung/index.html", "verifizierung/index.html"]) {
       const target = path.join(dir, "out", file);
       mkdirSync(path.dirname(target), {recursive: true});
-      writeFileSync(target, "<html></html>");
+      writeFileSync(target, "<html lang='de'></html>");
     }
     mkdirSync(path.join(dir, "out/_next/static"), {recursive: true});
 
@@ -39,11 +39,12 @@ test("deployment validates the export and configures verified FTPS synchronizati
     const result = run({});
     assert.equal(result.status, 0, result.stderr);
     const args = readFileSync(argsFile, "utf8");
+    assert.match(args, /^--norc\n-c\n/);
     assert.match(args, /set ftp:ssl-force yes/);
     assert.match(args, /set ftp:ssl-protect-data yes/);
     assert.match(args, /set ftp:list-options -a/);
     assert.match(args, /set ssl:verify-certificate yes/);
-    assert.match(args, /open --env-password --user "deploy@example\.test" -p 21 "ftp:\/\/ftp\.example\.test"/);
+    assert.match(args, /open --env-password --user "deploy@example\.test" -p 21 "ftp\.example\.test"/);
     assert.match(args, /cd \/app\.nicoco\.de/);
     assert.match(args, /mirror --reverse --delete --transfer-all --no-perms out \./);
     assert.doesNotMatch(args, /test-password/);
