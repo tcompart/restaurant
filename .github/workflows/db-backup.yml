@@ -38,10 +38,16 @@ jobs:
       BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
 
     steps:
-      - name: Install postgresql-client-18, age, and AWS CLI
+      - name: Install postgresql-client-18, age, and AWS CLI v2
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg age awscli
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg age unzip
+          if ! command -v aws >/dev/null 2>&1; then
+            curl -fsSL "https://amazonaws.com" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            sudo /tmp/aws/install
+            rm -rf /tmp/aws /tmp/awscliv2.zip
+          fi
           sudo install -d /usr/share/postgresql-common/pgdg
           curl -fsSL https://postgresql.org \
             | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
