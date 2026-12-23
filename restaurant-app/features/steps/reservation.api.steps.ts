@@ -1,20 +1,25 @@
 import {After, Before, Given, Then, When, World} from "@cucumber/cucumber";
 import {strict as assert} from "node:assert";
+import jwt from "jsonwebtoken";
 import request from "supertest";
 import {PrismaClient} from "@prisma/client";
 import app from "../../src/app";
 import {closeDatabaseConnections} from "../../src/bootstrap/service-injection";
-import {createPrismaClient} from "../../src/prisma/client";
+import {createAuthPrismaClient, createPrismaClient} from "../../src/prisma/client";
 import {DatabaseEventRepository} from "../../src/table/history/event.repository";
 import {deleteAllTables, saveTable} from "../../src/table/table.test.fixture";
-import {seedTestUser, someUserId} from "../../src/auth/auth.test.fixture";
+import {someUserId} from "../../src/auth/auth.test.fixture";
 import {TableDto} from "../../src/table/table";
+
+const TEST_JWT_SECRET = "bdd-test-jwt-secret-with-at-least-32-bytes";
+const TEST_MASTER_KEYS = `bdd:${Buffer.alloc(32, 7).toString("base64url")}`;
 
 type Booking = { status: number; id?: string };
 
 type ApiScenario = {
     prisma: PrismaClient;
-    previousNodeEnv?: string;
+    previousEnv: Record<string, string | undefined>;
+    token: string;
     bookings: Map<string, Booking>;
     calendar: string[];
     statusChanges: number[];
@@ -38,18 +43,66 @@ function reservationIdOf(world: World, guest: string): string {
     return id;
 }
 
+async function seedAuthenticatedStaffUser(id: string): Promise<string> {
+    const authPrisma = createAuthPrismaClient();
+    try {
+        await authPrisma.user.upsert({
+            where: {id},
+            update: {is_verified: true, is_email_verified: true, roles: ["USER", "STAFF"]},
+            create: {
+                id,
+                name: "BDD Staff",
+                emailEnc: `enc-${id}`,
+                emailHash: `email-${id}`,
+                phoneEnc: `enc-${id}`,
+                phoneHash: `phone-${id}`,
+                passwordHash: `pw-${id}`,
+                is_verified: true,
+                is_email_verified: true,
+                roles: ["USER", "STAFF"]
+            }
+        });
+    } finally {
+        await authPrisma.$disconnect();
+    }
+    return jwt.sign(
+        {roles: ["USER", "STAFF"]},
+        process.env.AUTH_JWT_SECRET!,
+        {
+            algorithm: "HS256",
+            audience: "restaurant-app-api",
+            expiresIn: 3600,
+            issuer: "restaurant-app",
+            subject: id
+        }
+    );
+}
+
 Before({tags: "@api"}, async function (this: World) {
-    const prisma = createPrismaClient();
-    scenarios.set(this, {prisma, previousNodeEnv: process.env.NODE_ENV, bookings: new Map(), calendar: [], statusChanges: []});
+    const previousEnv = {
+        NODE_ENV: process.env.NODE_ENV,
+        AUTH_JWT_SECRET: process.env.AUTH_JWT_SECRET,
+        ACTIVE_KEY_ID: process.env.ACTIVE_KEY_ID,
+        APP_MASTER_KEYS: process.env.APP_MASTER_KEYS
+    };
     process.env.NODE_ENV = "PROD";
+    process.env.AUTH_JWT_SECRET ??= TEST_JWT_SECRET;
+    process.env.ACTIVE_KEY_ID ??= "bdd";
+    process.env.APP_MASTER_KEYS ??= TEST_MASTER_KEYS;
+
+    const prisma = createPrismaClient();
     await prisma.reservation.deleteMany();
     await deleteAllTables(prisma);
-    await seedTestUser(someUserId);
+    const token = await seedAuthenticatedStaffUser(someUserId);
+    scenarios.set(this, {prisma, previousEnv, token, bookings: new Map(), calendar: [], statusChanges: []});
 });
 
 After({tags: "@api"}, async function (this: World) {
     const scenario = state(this);
-    process.env.NODE_ENV = scenario.previousNodeEnv;
+    for (const [key, value] of Object.entries(scenario.previousEnv)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+    }
     await closeDatabaseConnections();
     await scenario.prisma.$disconnect();
 });
@@ -70,6 +123,7 @@ When("{word} books a table for {int} people at {int}:{int} through the API",
     async function (this: World, guest: string, quantity: number, hours: number, minutes: number) {
         const response = await request(app)
             .post("/reservations")
+            .auth(state(this).token, {type: "bearer"})
             .send({at: atTime(hours, minutes), userId: someUserId, quantity});
         state(this).bookings.set(guest, {status: response.status, id: response.body.id});
     });
@@ -85,6 +139,7 @@ Then("the booking of {word} is rejected", function (this: World, guest: string) 
 When("{word} cancels the reservation through the API", async function (this: World, guest: string) {
     await request(app)
         .patch(`/reservations/${reservationIdOf(this, guest)}/status`)
+        .auth(state(this).token, {type: "bearer"})
         .send({status: "CANCELLED"})
         .expect(200);
 });
@@ -117,9 +172,10 @@ Then("{word} and {word} are assigned to the same table in the database", async f
 
 When("the reservation of {word} is confirmed twice at the same time through the API", async function (this: World, guest: string) {
     const path = `/reservations/${reservationIdOf(this, guest)}/status`;
+    const token = state(this).token;
     const responses = await Promise.all([
-        request(app).patch(path).send({status: "CONFIRMED"}),
-        request(app).patch(path).send({status: "CONFIRMED"})
+        request(app).patch(path).auth(token, {type: "bearer"}).send({status: "CONFIRMED"}),
+        request(app).patch(path).auth(token, {type: "bearer"}).send({status: "CONFIRMED"})
     ]);
     state(this).statusChanges = responses.map(response => response.status);
 });

@@ -65,7 +65,7 @@ async function configure(world: World, tables: Table[]): Promise<void> {
         opens: new TimeOfDay(8),
         lastSeating: new TimeOfDay(20, 30),
         seatingDuration: dayjs.duration({minutes: 100})
-    });
+    }, undefined, {kind: "all"});
     scenarios.set(world, {repository, controller, accepted: false});
 }
 
