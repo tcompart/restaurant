@@ -38,23 +38,13 @@ jobs:
       BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
 
     steps:
-      - name: Install postgresql-client-18, age, and AWS CLI v2
+      - name: Install postgresql-client-18 and age
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg age unzip
-          if ! command -v aws >/dev/null 2>&1; then
-            curl -fsSL "https://amazonaws.com" -o /tmp/awscliv2.zip
-            unzip -q /tmp/awscliv2.zip -d /tmp
-            sudo /tmp/aws/install
-            rm -rf /tmp/aws /tmp/awscliv2.zip
-          fi
-          sudo install -d /usr/share/postgresql-common/pgdg
-          curl -fsSL https://postgresql.org \
-            | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://postgresql.org $(lsb_release -cs)-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
-          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates age postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-client-18
+          aws --version
 
       - name: Setup flyctl
         uses: superfly/flyctl-actions/setup-flyctl@master
