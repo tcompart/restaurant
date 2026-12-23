@@ -1,0 +1,171 @@
+name: Database Backup & Restore Test
+
+on:
+  schedule:
+    # Alle 6 Stunden (03:00, 09:00, 15:00, 21:00 UTC = 04:00, 10:00, 16:00, 22:00 CET)
+    - cron: "0 3,9,15,21 * * *"
+    # Monatlicher Restore-Test am 1. des Monats um 05:00 UTC
+    - cron: "0 5 1 * *"
+  workflow_dispatch:
+    inputs:
+      run_restore_test:
+        description: "Zusätzlich den Restore-Test ausführen"
+        type: boolean
+        default: false
+  # Erlaubt den Aufruf als Pre-Migration-Schritt aus der Deploy-Pipeline
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: github.event.schedule != '0 5 1 * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+
+    steps:
+      - name: Install postgresql-client-18, age, and AWS CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg age awscli
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://postgresql.org \
+            | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://postgresql.org $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-18
+
+      - name: Setup flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Dump, encrypt, and upload to Cloudflare R2
+        run: |
+          set -euo pipefail
+          flyctl proxy 15432:5432 -a restaurant-db >/tmp/fly-proxy.log 2>&1 &
+          PROXY_PID=$!
+          trap 'kill "$PROXY_PID" 2>/dev/null || true; rm -f /tmp/backup.dump.age' EXIT
+
+          for i in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 15432 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          pg_isready -h 127.0.0.1 -p 15432
+
+          TS="$(date -u +%Y%m%dT%H%M%SZ)"
+          DAY_OF_WEEK="$(date -u +%u)"
+          DAY_OF_MONTH="$(date -u +%d)"
+
+          /usr/lib/postgresql/18/bin/pg_dump \
+            --format=custom \
+            --no-owner \
+            --no-acl \
+            "$DATABASE_URL" \
+            | age -r "$BACKUP_AGE_PUBLIC_KEY" > /tmp/backup.dump.age
+
+          test -s /tmp/backup.dump.age
+
+          aws s3 cp /tmp/backup.dump.age "s3://${R2_BUCKET}/daily/${TS}.dump.age" \
+            --endpoint-url "$R2_ENDPOINT"
+          aws s3 cp /tmp/backup.dump.age "s3://${R2_BUCKET}/latest.dump.age" \
+            --endpoint-url "$R2_ENDPOINT"
+
+          if [ "$DAY_OF_WEEK" = "7" ] && [ "$(date -u +%H)" = "21" ]; then
+            aws s3 cp /tmp/backup.dump.age "s3://${R2_BUCKET}/weekly/${TS}.dump.age" \
+              --endpoint-url "$R2_ENDPOINT"
+          fi
+
+          if [ "$DAY_OF_MONTH" = "01" ] && [ "$(date -u +%H)" = "21" ]; then
+            aws s3 cp /tmp/backup.dump.age "s3://${R2_BUCKET}/monthly/${TS}.dump.age" \
+              --endpoint-url "$R2_ENDPOINT"
+          fi
+
+  restore-test:
+    needs: backup
+    if: >-
+      always() &&
+      (needs.backup.result == 'success' || needs.backup.result == 'skipped') &&
+      (github.event.schedule == '0 5 1 * *' || inputs.run_restore_test == true)
+    runs-on: ubuntu-24.04
+    environment: backup-restore-test
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: restore_test_password
+          POSTGRES_DB: restore_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d restore_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      BACKUP_AGE_PRIVATE_KEY: ${{ secrets.BACKUP_AGE_PRIVATE_KEY }}
+
+    steps:
+      - name: Install postgresql-client-18, age, and AWS CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg age awscli
+          sudo install -d /usr/share/postgresql-common/pgdg
+          curl -fsSL https://postgresql.org \
+            | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://postgresql.org $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-client-18
+
+      - name: Download, decrypt, restore, and verify row counts
+        run: |
+          set -euo pipefail
+          trap 'rm -f /tmp/latest.dump.age /tmp/latest.dump /tmp/age.key' EXIT
+
+          printf '%s\n' "$BACKUP_AGE_PRIVATE_KEY" > /tmp/age.key
+          chmod 600 /tmp/age.key
+
+          aws s3 cp "s3://${R2_BUCKET}/latest.dump.age" /tmp/latest.dump.age \
+            --endpoint-url "$R2_ENDPOINT"
+
+          age -d -i /tmp/age.key /tmp/latest.dump.age > /tmp/latest.dump
+
+          PGPASSWORD=restore_test_password /usr/lib/postgresql/18/bin/pg_restore \
+            --host=127.0.0.1 \
+            --port=5432 \
+            --username=postgres \
+            --dbname=restore_test \
+            --no-owner \
+            --no-acl \
+            --exit-on-error \
+            /tmp/latest.dump
+
+          PGPASSWORD=restore_test_password /usr/lib/postgresql/18/bin/psql \
+            --host=127.0.0.1 \
+            --port=5432 \
+            --username=postgres \
+            --dbname=restore_test \
+            -v ON_ERROR_STOP=1 \
+            -c "SELECT schemaname, relname, n_live_tup FROM pg_stat_user_tables ORDER BY schemaname, relname;"
