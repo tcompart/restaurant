@@ -85,11 +85,12 @@ jobs:
 
       - name: Open tunnel to database
         run: |
-          fly proxy 15432:5432 -a restaurant-db &
+          flyctl proxy 15432:5432 -a restaurant-db >/tmp/fly-proxy.log 2>&1 &
           for i in $(seq 1 30); do
             nc -z localhost 15432 && exit 0
             sleep 1
           done
+          cat /tmp/fly-proxy.log >&2
           echo "Tunnel to database did not come up" >&2
           exit 1
 
@@ -107,4 +108,4 @@ jobs:
 
       - name: Deploy to Fly.io
         working-directory: restaurant-app
-        run: fly deploy --remote-only --ha=false --no-public-ips
+        run: flyctl deploy --remote-only --ha=false --no-public-ips
