@@ -1,3 +1,6 @@
+import Link from "next/link";
+import SessionStatus from "./session-status";
+
 export default function Home() {
   return (
     <main>
@@ -7,6 +10,12 @@ export default function Home() {
         Hier entsteht die Übersicht für Räume und Tische.
         Der Raumplan ist noch nicht mit dem Backend verbunden.
       </p>
+      <SessionStatus />
+      <nav aria-label="Benutzerkonto">
+        <Link href="/registrierung/">Registrierung</Link>
+        <Link href="/verifizierung/">Verifikation</Link>
+        <Link href="/anmeldung/">Anmeldung</Link>
+      </nav>
     </main>
   );
 }

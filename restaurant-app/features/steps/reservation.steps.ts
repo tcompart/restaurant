@@ -11,6 +11,7 @@ import {PrismaClient} from "@prisma/client";
 import {DatabaseEventRepository, InMemoryEventStore} from "../../src/table/history/event.repository";
 import {TableViewService} from "../../src/table/history/table.view.service";
 import {deleteAllTables, saveTable, storeTables} from "../../src/table/table.test.fixture";
+import {seedTestUser, someUserId} from "../../src/auth/auth.test.fixture";
 import {createPrismaClient} from "../../src/prisma/client";
 import {
     DatabaseReservationRepository,
@@ -52,7 +53,7 @@ function atTime(hours: number, minutes: number): Date {
 }
 
 function reservation(quantity: number, hours: number, minutes: number): ReservationDTO {
-    return new ReservationDTO(atTime(hours, minutes).toISOString(), "guest@example.com", "Guest", quantity);
+    return new ReservationDTO(atTime(hours, minutes).toISOString(), someUserId, quantity);
 }
 
 async function configure(world: World, tables: Table[]): Promise<void> {
@@ -64,7 +65,7 @@ async function configure(world: World, tables: Table[]): Promise<void> {
         opens: new TimeOfDay(8),
         lastSeating: new TimeOfDay(20, 30),
         seatingDuration: dayjs.duration({minutes: 100})
-    });
+    }, undefined, {kind: "all"});
     scenarios.set(world, {repository, controller, accepted: false});
 }
 
@@ -225,6 +226,7 @@ Given("an empty reservation database", async function (this: World) {
 
     await repository.deleteAll();
     await deleteAllTables(prisma);
+    await seedTestUser(someUserId);
 
     scenarios.set(this, {
         repository: new InMemoryReservationRepository(),
@@ -275,7 +277,7 @@ When(/^a reservation named "([^"]+)" for (\d+) guests? at (\d+):(\d+) is request
         const at = atTime(hours, minutes);
         try {
             const saved = await scenario.db.controller.post(
-                new ReservationDTO(at.toISOString(), `${name.toLowerCase()}@example.com`, name, quantity)
+                new ReservationDTO(at.toISOString(), someUserId, quantity)
             );
             scenario.db.acceptedReservationIds.push(saved.id);
             scenario.db.lastError = undefined;
@@ -329,8 +331,8 @@ When("two groups reserve the table at {int}:{int} at the same time", async funct
     const at = atTime(hours, minutes).toISOString();
 
     const [first, second] = await Promise.allSettled([
-        scenario.controller.post(new ReservationDTO(at, "group1@example.com", "Group 1", 4)),
-        scenario.controller.post(new ReservationDTO(at, "group2@example.com", "Group 2", 4)),
+        scenario.controller.post(new ReservationDTO(at, someUserId, 4)),
+        scenario.controller.post(new ReservationDTO(at, someUserId, 4)),
     ]);
 
     scenario.concurrentAccepted = [first, second].filter(result => result.status === "fulfilled").length;

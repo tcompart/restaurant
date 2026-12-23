@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import {Request} from 'express';
 import {
   changeReservationStatusRoute,
@@ -11,8 +12,11 @@ import {InMemoryReservationRepository} from "./reservation.repository";
 import {ReservationDTO} from "./reservation";
 import {createQueryRequest, createResponse, sentJson, stubServices} from "../http/http.test.fixture";
 
+
 describe('reservation routes', () => {
   let reservationRepository: InMemoryReservationRepository;
+  const user = {id: someUserId, name: 'User', roles: ['USER' as const]};
+  const staff = {id: 'staff-id', name: 'Staff', roles: ['STAFF' as const]};
 
   beforeEach(async () => {
     ({reservationRepository} = await stubServices());
@@ -33,10 +37,10 @@ describe('reservation routes', () => {
       reservationAt.setDate(reservationAt.getDate() + 1);
       reservationAt.setHours(12, 0, 0, 0);
       const req = {
+        user,
         body: {
           at: reservationAt.toISOString(),
-          email: 'my@mail.com',
-          name: 'Test Guest',
+          userId: 'another-user',
           quantity: 2
         }
       } as Request;
@@ -50,11 +54,13 @@ describe('reservation routes', () => {
         id: expect.any(String),
         status: 'PENDING'
       });
+      expect(reservationRepository[0]?.userId).toBe(someUserId);
     });
 
     test('rejects a reservation without a date', async () => {
       const req = {
-        body: {email: 'my@mail.com', name: 'Test Guest', quantity: 2}
+        user,
+        body: {userId: someUserId, quantity: 2}
       } as Request;
       const res = createResponse();
 
@@ -64,16 +70,15 @@ describe('reservation routes', () => {
       expect(res.send).toHaveBeenCalledWith('Bad request.');
     });
 
-    test('rejects a reservation without an email', async () => {
+    test('requires an authenticated user', async () => {
       const req = {
-        body: {at: new Date().toISOString(), name: 'Test Guest', quantity: 2}
+        body: {at: new Date().toISOString(), quantity: 2}
       } as Request;
       const res = createResponse();
 
       await createReservationRoute()(req, res);
 
-      expect(res.status).toHaveBeenCalledWith(400);
-      expect(res.send).toHaveBeenCalledWith('Bad request.');
+      expect(res.status).toHaveBeenCalledWith(401);
     });
   });
 
@@ -207,20 +212,20 @@ describe('reservation routes', () => {
       const tomorrowAtNoon = new Date();
       tomorrowAtNoon.setDate(tomorrowAtNoon.getDate() + 1);
       tomorrowAtNoon.setHours(12, 0, 0, 0);
-      await reservationRepository.create(new ReservationDTO(tomorrowAtNoon.toISOString(), 'g@example.com', 'Guest', 2));
+      await reservationRepository.create(new ReservationDTO(tomorrowAtNoon.toISOString(), someUserId, 2));
       const res = createResponse();
 
-      await getReservationsRoute()({} as Request, res);
+      await getReservationsRoute()({user} as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
-      expect(sentJson(res).reservations).toEqual([expect.objectContaining({name: 'Guest', status: 'PENDING'})]);
+      expect(sentJson(res).reservations).toEqual([expect.objectContaining({userId: someUserId, status: 'PENDING'})]);
     });
 
     test('reports a failing lookup with 500', async () => {
       jest.spyOn(reservationRepository, 'read').mockRejectedValue(new Error('database unavailable'));
       const res = createResponse();
 
-      await getReservationsRoute()({} as Request, res);
+      await getReservationsRoute()({user} as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(500);
       expect(res.status).not.toHaveBeenCalledWith(200);
@@ -230,9 +235,9 @@ describe('reservation routes', () => {
 
   describe('reservation status routes', () => {
     const createReservation = async () =>
-      (await reservationRepository.create(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), 'g@example.com', 'Guest', 2))).id;
+      (await reservationRepository.create(new ReservationDTO(new Date(2030, 0, 15, 12, 0).toISOString(), someUserId, 2))).id;
 
-    const statusRequest = (id: string, body: unknown) => ({params: {id}, body} as unknown as Request);
+    const statusRequest = (id: string, body: unknown) => ({params: {id}, body, user: staff} as unknown as Request);
 
     test('changes the status of a reservation', async () => {
       const id = await createReservation();
@@ -278,7 +283,7 @@ describe('reservation routes', () => {
       const id = await createReservation();
       const res = createResponse();
 
-      await getReservationRoute()({params: {id}} as unknown as Request, res);
+      await getReservationRoute()({params: {id}, user} as unknown as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(200);
       expect(sentJson(res).reservation).toMatchObject({id, status: 'PENDING'});
@@ -287,7 +292,7 @@ describe('reservation routes', () => {
     test('reports an unknown reservation lookup with 404', async () => {
       const res = createResponse();
 
-      await getReservationRoute()({params: {id: 'unknown'}} as unknown as Request, res);
+      await getReservationRoute()({params: {id: 'unknown'}, user} as unknown as Request, res);
 
       expect(res.status).toHaveBeenCalledWith(404);
     });

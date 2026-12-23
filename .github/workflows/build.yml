@@ -1,9 +1,10 @@
 name: Restaurant - Build and Analyze
 on:
   push:
-    branches: [ main ]
+    branches: [ main, feat/user ]
     paths-ignore:
       - '**.md'
+  workflow_dispatch:
   pull_request:
     branches: [ main ]
     paths-ignore:
@@ -29,6 +30,12 @@ jobs:
         working-directory: restaurant-app
         run: npm ci --ignore-scripts
 
+      - name: Generate Prisma client
+        working-directory: restaurant-app
+        env:
+          DATABASE_URL: postgresql://build:build@localhost:5432/build
+        run: ./node_modules/.bin/prisma generate
+
       - name: Run BDD scenarios (incl. @database)
         working-directory: restaurant-app
         run: npm run test:bdd:docker
@@ -46,3 +53,58 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+  restaurant-deploy:
+    name: Restaurant - Migrate and Deploy
+    needs: restaurant-build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: restaurant-deploy
+      cancel-in-progress: false
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: restaurant-app/package-lock.json
+
+      - name: Set up flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+
+      - name: Install dependencies
+        working-directory: restaurant-app
+        run: npm ci --ignore-scripts
+
+      - name: Open tunnel to database
+        run: |
+          fly proxy 15432:5432 -a restaurant-db &
+          for i in $(seq 1 30); do
+            nc -z localhost 15432 && exit 0
+            sleep 1
+          done
+          echo "Tunnel to database did not come up" >&2
+          exit 1
+
+      # Admin URL only lives in CI, never as a Fly secret.
+      # It must point to localhost:15432 (the tunnel).
+      - name: Migrate database and set role passwords
+        working-directory: restaurant-app
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          AUTH_DATABASE_URL: ${{ secrets.AUTH_DATABASE_URL }}
+          RESERVATION_DATABASE_URL: ${{ secrets.RESERVATION_DATABASE_URL }}
+        run: |
+          ./node_modules/.bin/prisma generate
+          npm run db:deploy
+
+      - name: Deploy to Fly.io
+        working-directory: restaurant-app
+        run: fly deploy --remote-only --ha=false --no-public-ips

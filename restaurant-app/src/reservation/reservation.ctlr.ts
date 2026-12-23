@@ -11,6 +11,7 @@ import {
 import {ReservationRepository} from "./reservation.repository";
 import {Configuration, Default} from "../configuration/configuration";
 import {BadRequest} from "../error/errorHandling";
+import type {ReservationScope} from "../auth/authenticate";
 
 const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
@@ -22,9 +23,10 @@ export class ReservationController {
       db: ReservationRepository,
       tableView: TableView,
       configuration: Configuration = new Default(),
-      taskRepository: ReservationTaskRepository = new InMemoryReservationTaskRepository()
+      taskRepository: ReservationTaskRepository = new InMemoryReservationTaskRepository(),
+      scope?: ReservationScope
   ) {
-    this._service = new ReservationService(db, tableView, configuration, taskRepository);
+    this._service = new ReservationService(db, tableView, configuration, taskRepository, scope);
   }
 
   async post(reservationDTO: ReservationDTO): Promise<ReservationImpl> {

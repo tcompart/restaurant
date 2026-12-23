@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import {Reservation} from "../reservation/reservation";
 import {TableDto, TableSetupStatus} from "../table/table";
 import {ReservationTaskCompletionPolicy} from "./reservation.task.completion.policy";
@@ -17,8 +18,7 @@ describe("ReservationTaskCompletionPolicy", () => {
     const reservation = (id: string, tableIds: string[]): Reservation => ({
         id,
         at: "2030-01-15T12:00:00.000Z",
-        email: "guest@example.com",
-        name: "Guest",
+        userId: someUserId,
         quantity: 2,
         tables: tableIds.map(tableId => ({tableId}))
     });

@@ -9,57 +9,70 @@ import {
 } from "../bootstrap/service-injection";
 import {BadRequest} from "../error/errorHandling";
 import {sendError, sendJson} from "../http/response";
+import {reservationScope, ReservationScope} from "../auth/authenticate";
+import {AuthenticatedUser} from "../auth/user";
 
 const PARTY_SIZE = /^\d+$/;
 
 export function getReservationController(
+    scope?: ReservationScope,
     reservationRepo = getReservationRepository(),
     tableEvents = getTableEventStore(),
     taskRepo = getReservationTaskRepository()
-) {
-    return new ReservationController(reservationRepo, new TableViewService(tableEvents), getConfiguration(), taskRepo);
+) : ReservationController {
+    return new ReservationController(reservationRepo, new TableViewService(tableEvents), getConfiguration(), taskRepo, scope);
+}
+
+function authenticatedRoute(handler: (req: Request, res: Response, user: AuthenticatedUser) => Promise<void>) {
+    return async (req: Request, res: Response) => {
+        if (!req.user) return sendJson(res, 401, {message: "Unauthorized"});
+        await handler(req, res, req.user);
+    };
 }
 
 export function createReservationRoute() {
-    return async (req: Request, res: Response) => {
+    return authenticatedRoute(async (req: Request, res: Response, user: AuthenticatedUser) => {
         try {
-            const {id, status} = await getReservationController().post(req.body);
+            const scope = reservationScope(user);
+            const {id, status} = await getReservationController(scope).post({...req.body, userId: user.id});
             sendJson(res, 201, {msg: "Reservation accepted.", id, status});
         } catch (error) {
             sendError(res, error);
         }
-    };
+    });
 }
 
 export function getReservationRoute() {
-    return async (req: Request, res: Response) => {
+    return authenticatedRoute(async (req: Request, res: Response, user: AuthenticatedUser) => {
         const {id} = req.params;
         if (typeof id !== "string") {
             return sendError(res, new BadRequest("Invalid reservation request", "400"));
         }
         try {
-            const reservation = await getReservationController().getById(id);
+            const scope = reservationScope(user);
+            const reservation = await getReservationController(scope).getById(id);
             sendJson(res, 200, {reservation});
         } catch (error) {
             sendError(res, error);
         }
-    };
+    });
 }
 
 export function changeReservationStatusRoute() {
-    return async (req: Request, res: Response) => {
+    return authenticatedRoute(async (req: Request, res: Response, user: AuthenticatedUser) => {
         const {id} = req.params;
         const {status} = req.body ?? {};
         if (typeof id !== "string" || typeof status !== "string") {
             return sendError(res, new BadRequest("Invalid reservation status request", "400"));
         }
         try {
-            const reservation = await getReservationController().changeStatus(id, status);
+            const scope = reservationScope(user);
+            const reservation = await getReservationController(scope).changeStatus(id, status);
             sendJson(res, 200, {reservation});
         } catch (error) {
             sendError(res, error);
         }
-    };
+    });
 }
 
 export function createAvailabilityRoute() {
@@ -100,12 +113,12 @@ export function createCalendarRoute() {
 }
 
 export function getReservationsRoute() {
-    return async (_req: Request, res: Response) => {
+    return authenticatedRoute(async (_req: Request, res: Response, user: AuthenticatedUser) => {
         try {
-            const reservations = await getReservationController().get();
+            const reservations = await getReservationController(reservationScope(user)).get();
             sendJson(res, 200, {reservations});
         } catch (error) {
             sendError(res, error);
         }
-    };
+    });
 }

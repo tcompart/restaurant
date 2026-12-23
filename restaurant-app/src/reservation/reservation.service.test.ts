@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 import ReservationService from "./reservation.service";
 import {InMemoryEventStore} from "../table/history/event.repository";
 import {TableViewService} from "../table/history/table.view.service";
@@ -11,6 +12,7 @@ import {ReservationDTO, ReservationImpl} from "./reservation";
 import {TimeOfDay} from "../time/timeOfDay";
 import {
     BadRequest,
+    ForbiddenError,
     ReservationNotFoundError,
     ReservationStatusChangeError,
     TooManyReservationError
@@ -20,9 +22,6 @@ const duration = require('dayjs/plugin/duration')
 dayjs.extend(duration)
 
 describe('ReservationService', () => {
-
-    const someName = 'This is a name';
-    const someEmail = 'me@mail.com';
 
     describe('validateReservation', () => {
 
@@ -38,12 +37,12 @@ describe('ReservationService', () => {
             '',
             '2023-02-31 10:00',
         ])(' requires to fail on invalid date %p', async (invalidDate) => {
-            const reservationDTO = new ReservationDTO(invalidDate, someEmail, someName, 5);
+            const reservationDTO = new ReservationDTO(invalidDate, someUserId, 5);
             expect(() => reservationService.validateReservation(reservationDTO)).toThrow(invalidDate + " is not a valid date");
         });
 
-        it('not allowed without emails', async () => {
-            expect(() => reservationService.validateReservation(new ReservationDTO(new Date('2023-03-11 19:00').toISOString(), '', someName, 5))).toThrow("email needs to be defined.");
+        it('not allowed without a userId', async () => {
+            expect(() => reservationService.validateReservation(new ReservationDTO(new Date('2023-03-11 19:00').toISOString(), '', 5))).toThrow("userId needs to be defined.");
         });
     });
 
@@ -54,10 +53,19 @@ describe('ReservationService', () => {
 
         beforeEach(() => {
             repository = new InMemoryReservationRepository();
-            service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()), {} as Configuration, new InMemoryReservationTaskRepository());
+            service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()), {} as Configuration, new InMemoryReservationTaskRepository(), {kind: "all"});
         });
 
-        const createReservation = () => repository.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someEmail, someName, 2));
+        test('does not expose reservation data without an authenticated scope', async () => {
+            const repository = new InMemoryReservationRepository();
+            const service = new ReservationService(repository, new TableViewService(new InMemoryEventStore()),
+                {} as Configuration, new InMemoryReservationTaskRepository());
+            const at = new Date();
+            await expect(service.getReservations(at, at)).rejects.toBeInstanceOf(ForbiddenError);
+            await expect(service.getById("reservation")).rejects.toBeInstanceOf(ForbiddenError);
+        });
+
+        const createReservation = () => repository.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someUserId, 2));
 
         test('changes the status along an allowed transition', async () => {
             const {id} = await createReservation();
@@ -114,15 +122,15 @@ describe('ReservationService', () => {
         });
 
         it('should throw BadRequest when no tables are available', async () => {
-            const reservationDTO = new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5);
+            const reservationDTO = new ReservationDTO('2023-03-11 19:00', someUserId, 5);
             const reservation = reservationService.validateReservation(reservationDTO);
             await expect(reservationService.applyReservation(reservation)).rejects.toThrow(BadRequest);
         });
 
         it('should throw TooManyReservationError when too many reservations are made', async () => {
             await storeTables(tableDatabase, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Test Table", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "1"}));
-            await reservationDatabase.create(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5, [{tableId: "1"}]));
-            const reservation = new ReservationImpl('2023-03-11 19:00', someEmail, someName, 5);
+            await reservationDatabase.create(new ReservationDTO('2023-03-11 19:00', someUserId, 5, [{tableId: "1"}]));
+            const reservation = new ReservationImpl('2023-03-11 19:00', someUserId, 5);
             await expect(reservationService.applyReservation(reservation)).rejects.toThrow(TooManyReservationError);
         });
 
@@ -130,11 +138,11 @@ describe('ReservationService', () => {
             await storeTables(tableDatabase, new TableDto({minCapacity: 1, maxCapacity: 2, name: "Small", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "small"}));
             await storeTables(tableDatabase, new TableDto({minCapacity: 1, maxCapacity: 4, name: "Large", communityTable: false, shape: "square", isActive: true, setupStatus: "SET_UP", id: "large"}));
 
-            const reservation = new ReservationImpl('2023-03-12 19:00', 'single-table@test.com', someName, 2);
+            const reservation = new ReservationImpl('2023-03-12 19:00', someUserId, 2);
             await reservationService.applyReservation(reservation);
 
             const storedReservations = await reservationDatabase.read(new Date('2023-03-12 19:00'));
-            const stored = storedReservations.find((entry: Object) => entry instanceof ReservationImpl && entry.email === 'single-table@test.com');
+            const stored = storedReservations.find((entry: Object) => entry instanceof ReservationImpl && entry.userId === someUserId);
 
             expect(stored).toBeDefined();
             expect(stored?.tables).toEqual([{tableId: 'small'}]);
@@ -162,7 +170,7 @@ describe('ReservationService', () => {
                 id: "unknown"
             }));
 
-            const reservation = new ReservationImpl('2030-03-12 19:00', 'tasks@test.com', someName, 4);
+            const reservation = new ReservationImpl('2030-03-12 19:00', someUserId, 4);
             await reservationService.applyReservation(reservation);
 
             const tasks = await taskRepository.list();

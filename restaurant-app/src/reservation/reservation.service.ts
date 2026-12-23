@@ -11,9 +11,11 @@ import {
     ReservationNotFoundError,
     ReservationStatusChangeError,
     TableNotAvailableError,
-    TooManyReservationError
+    TooManyReservationError,
+    ForbiddenError
 } from "../error/errorHandling";
 import {assertStatusChange} from "./reservation.status";
+import type {ReservationScope} from "../auth/authenticate";
 
 export default class ReservationService {
     private readonly _repository: ReservationRepository;
@@ -25,7 +27,8 @@ export default class ReservationService {
         repo: ReservationRepository,
         tableView: TableView,
         configuration: Configuration,
-        taskRepository: ReservationTaskRepository
+        taskRepository: ReservationTaskRepository,
+        private readonly scope?: ReservationScope
     ) {
         this._repository = repo;
         this._tableView = tableView;
@@ -34,11 +37,11 @@ export default class ReservationService {
     }
 
     validateReservation(input: ReservationDTO): ReservationImpl {
-        return new ReservationImpl(input.at, input.email, input.name, input.quantity);
+        return new ReservationImpl(input.at, input.userId, input.quantity);
     }
 
     async getReservations(from: Date, to: Date) {
-        return await this._repository.read(from, to);
+        return await this._repository.read(from, to, this.requireScope());
     }
     async isAvailable(at: Date, quantity: number): Promise<boolean> {
         const reservations = await this._repository.read(at);
@@ -54,7 +57,7 @@ export default class ReservationService {
         return (await this.getMaitreDeSalle()).getAvailableDates(fromDate, toDate, reservations, quantity);
     }
     async getById(id: string): Promise<StoredReservation> {
-        const reservation = await this._repository.findById(id);
+        const reservation = await this._repository.findById(id, this.requireScope());
         if (!reservation) {
             throw new ReservationNotFoundError(id);
         }
@@ -102,8 +105,7 @@ export default class ReservationService {
             return {
                 id: reservation.id, // keep the same id to ensure atomicity
                 at: at.toISOString(),
-                email: reservation.email,
-                name: reservation.name,
+                userId: reservation.userId,
                 quantity: reservation.quantity,
                 tables: tableIds
             };
@@ -161,6 +163,12 @@ export default class ReservationService {
             createdBy: "system"
         })));
     }
+
+    private requireScope(): ReservationScope {
+        if (!this.scope) throw new ForbiddenError();
+        return this.scope;
+    }
+
     private async getMaitreDeSalle(): Promise<MaitreDeSalle> {
         const tables = await this._tableView.getActiveAndAvailableTables();
         return new MaitreDeSalle(
@@ -170,6 +178,7 @@ export default class ReservationService {
             tables,
         );
     }
+
     private getSeatingDuration() {
         return this._configuration.seatingDuration;
     }

@@ -1,3 +1,4 @@
+import {someUserId} from "../auth/auth.test.fixture";
 
 import {ReservationController} from "./reservation.ctlr";
 import {Configuration} from "../configuration/configuration";
@@ -13,8 +14,6 @@ import {InMemoryReservationRepository} from "./reservation.repository";
 import {ReservationDTO, ReservationImpl} from "./reservation";
 
 const someDate = new Date().toISOString();
-const someEmail = "my@email.com";
-const someName = 'My Name';
 
 describe('reservation', () => {
 
@@ -54,7 +53,7 @@ describe('reservation', () => {
             const database = new InMemoryReservationRepository();
             const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const at = tomorrowAt(12);
-            await controller.post(new ReservationDTO(at.toISOString(), someEmail, someName, 4));
+            await controller.post(new ReservationDTO(at.toISOString(), someUserId, 4));
 
             await expect(controller.checkAvailability(tomorrowAt(12, 30).toISOString(), 4)).resolves.toBe(false);
         });
@@ -62,7 +61,7 @@ describe('reservation', () => {
         it('returns available when the existing reservation does not overlap', async () => {
             const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const at = tomorrowAt(12);
-            await controller.post(new ReservationDTO(at.toISOString(), someEmail, someName, 4));
+            await controller.post(new ReservationDTO(at.toISOString(), someUserId, 4));
 
             await expect(controller.checkAvailability(tomorrowAt(14).toISOString(), 4)).resolves.toBe(true);
         });
@@ -89,8 +88,8 @@ describe('reservation', () => {
             const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const first = new Date(2025, 2, 30, 11, 30);
             const second = new Date(2025, 2, 31, 12, 0);
-            await database.create(new ReservationImpl(first, someEmail, someName, 8));
-            await database.create(new ReservationImpl(second, someEmail, someName, 8));
+            await database.create(new ReservationImpl(first, someUserId, 8));
+            await database.create(new ReservationImpl(second, someUserId, 8));
 
             const from = new Date(2025, 2, 30, 12, 0);
             const to = new Date(2025, 2, 31, 14, 30);
@@ -107,7 +106,7 @@ describe('reservation', () => {
             const controller = new ReservationController(database, defaultTables, defaultConfiguration);
             const from = new Date(2025, 2, 31, 12, 0);
             const to = new Date(2025, 2, 31, 12, 30);
-            await database.create(new ReservationImpl(to, someEmail, someName, 8));
+            await database.create(new ReservationImpl(to, someUserId, 8));
 
             await expect(controller.checkAvailabilityFromTo(from.toISOString(), to.toISOString(), 4))
                 .resolves.toEqual([]);
@@ -143,22 +142,21 @@ describe('reservation', () => {
     test(' can be written to database', async () => {
         const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
 
-        const reservationDTO = new ReservationDTO("2023-11-24 19:00", "juliad@example.net", "Julia Domna", 5);
+        const reservationDTO = new ReservationDTO("2023-11-24 19:00", someUserId, 5);
         await reservationController.post(reservationDTO);
         expect(database[0]).toMatchObject({
             at: new Date("2023-11-24 19:00"),
-            email: "juliad@example.net",
-            name: "Julia Domna",
+            userId: someUserId,
             quantity: 5
         });
-        expect(reservationDTO.toString()).toEqual("ReservationDTO for Julia Domna is at 2023-11-24 19:00 for 5 people.");
+        expect(reservationDTO.toString()).toEqual("ReservationDTO for user 11111111-1111-4111-8111-111111111111 is at 2023-11-24 19:00 for 5 people.");
     });
 
     it(' is not allowing two many reservations at same day', async () => {
         const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
 
-        await reservationController.post(new ReservationDTO("2023-11-12 10:00", "juliad@example.net", "Julia Domna", 5));
-        const result = reservationController.post(new ReservationDTO("2023-11-12 10:00", "juliad@example.net", "Julia Domna", 5));
+        await reservationController.post(new ReservationDTO("2023-11-12 10:00", someUserId, 5));
+        const result = reservationController.post(new ReservationDTO("2023-11-12 10:00", someUserId, 5));
         await expect(result).rejects.toMatchObject({
             message: /Too many reservations.'/,
             name: "409"
@@ -167,10 +165,10 @@ describe('reservation', () => {
     });
 
     it(' is should allow two reservations with less than 10 guest', async () => {
-        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration);
+        const reservationController = new ReservationController(database, defaultTables, defaultConfiguration, undefined, {kind: "all"});
 
-        await reservationController.post(new ReservationDTO("2023-11-12 10:00", "juliad@example.net", "Julia Domna", 4));
-        await reservationController.post(new ReservationDTO("2023-11-12 19:00", "juliad@example.net", "Julia Domna", 5));
+        await reservationController.post(new ReservationDTO("2023-11-12 10:00", someUserId, 4));
+        await reservationController.post(new ReservationDTO("2023-11-12 19:00", someUserId, 5));
 
         const reservations = await reservationController.get();
         expect(reservations).toHaveLength(2);
@@ -185,10 +183,10 @@ describe('reservation', () => {
     it(' is should allow two reservations with around  10 guest on two different days', async () => {
         const eventStore = new InMemoryEventStore();
         await storeTables(eventStore, new TableDto({minCapacity: 1, maxCapacity: 10, name: "Standard", id: "1"}));
-        const reservationController = new ReservationController(database, new TableViewService(eventStore), defaultConfiguration);
+        const reservationController = new ReservationController(database, new TableViewService(eventStore), defaultConfiguration, undefined, {kind: "all"});
 
-        await reservationController.post(new ReservationDTO("2023-11-11 10:00", "juliad@example.net", "Julia Domna", 8));
-        await reservationController.post(new ReservationDTO("2023-11-12 19:00", "juliad@example.net", "Julia Domna", 9));
+        await reservationController.post(new ReservationDTO("2023-11-11 10:00", someUserId, 8));
+        await reservationController.post(new ReservationDTO("2023-11-12 19:00", someUserId, 9));
 
         const reservations = await reservationController.get();
         expect(reservations).toHaveLength(2);
@@ -200,7 +198,7 @@ describe('reservation', () => {
         '',
         '2023-02-31 10:00',
     ])(' requires to fail on invalid date %p', async (invalidDate) => {
-        const reservationDTO = new ReservationDTO(invalidDate, someEmail, someName, 5);
+        const reservationDTO = new ReservationDTO(invalidDate, someUserId, 5);
         const controller = new ReservationController(database, defaultTables, defaultConfiguration);
         await expect(controller.post(reservationDTO)).rejects.toMatchObject({
             message: /Invalid time value/,
@@ -208,11 +206,11 @@ describe('reservation', () => {
         });
     });
 
-    it('not allowed without emails', async () => {
+    it('not allowed without a userId', async () => {
         const controller = new ReservationController(database, defaultTables, defaultConfiguration);
-        await expect(controller.post(new ReservationDTO('2023-03-11 19:00', '', someName, 5)))
+        await expect(controller.post(new ReservationDTO('2023-03-11 19:00', '', 5)))
             .rejects.toMatchObject({
-                message: /email needs to be defined./,
+                message: /userId needs to be defined./,
                 name: "400"
             });
     });
@@ -220,7 +218,7 @@ describe('reservation', () => {
     it('rejects a reservation when no tables are available', async () => {
         const configurationWithNoTables = {...defaultConfiguration, tables: []}
         const controller = new ReservationController(database, new TableViewService(new InMemoryEventStore()), configurationWithNoTables);
-        await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5)))
+        await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someUserId, 5)))
             .rejects.toMatchObject({
                 message: "Maître De Salle does not accept reservation",
                 name: "400"
@@ -232,7 +230,7 @@ describe('reservation', () => {
         jest.spyOn(database, "read").mockRejectedValue(failure);
         const controller = new ReservationController(database, defaultTables, defaultConfiguration);
 
-        await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someEmail, someName, 5)))
+        await expect(controller.post(new ReservationDTO('2023-03-11 19:00', someUserId, 5)))
             .rejects.toBe(failure);
     });
 
@@ -243,32 +241,32 @@ describe('reservation', () => {
             '',
             '2023-02-31 10:00',
         ])(' validates date as well %p', (invalidDate) => {
-            expect(() => new ReservationImpl(invalidDate, someEmail, someName, 2))
+            expect(() => new ReservationImpl(invalidDate, someUserId, 2))
                 .toThrow(new Error(`${invalidDate} is not a valid date`));
         });
         it.each([0, -1, -100, 'x'])
         (' validates number %p of guests to be not valid', (input) => {
-            expect(() => new ReservationImpl(someDate, someEmail, someName, Number(input)))
+            expect(() => new ReservationImpl(someDate, someUserId, Number(input)))
                 .toThrow("please give at least one person for the reservation");
         });
 
         it(' validates names to be at least empty', () => {
-            const reservation = new ReservationImpl(someDate, someEmail, null, 2);
-            expect(reservation.name).toBe("");
+            const reservation = new ReservationImpl(someDate, someUserId, 2);
+            expect(reservation.userId).toBe(someUserId);
         });
     });
 
     describe('status', () => {
         test('rejects an unknown status as bad request', async () => {
             const controller = new ReservationController(database, defaultTables, defaultConfiguration);
-            const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someEmail, someName, 2));
+            const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someUserId, 2));
 
             await expect(controller.changeStatus(id, 'DONE')).rejects.toBeInstanceOf(BadRequest);
         });
 
         test('changes the status of a reservation', async () => {
-            const controller = new ReservationController(database, defaultTables, defaultConfiguration);
-            const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someEmail, someName, 2));
+            const controller = new ReservationController(database, defaultTables, defaultConfiguration, undefined, {kind: "all"});
+            const {id} = await database.create(new ReservationImpl(new Date(2030, 0, 15, 12, 0), someUserId, 2));
 
             await expect(controller.changeStatus(id, 'CANCELLED')).resolves.toMatchObject({id, status: 'CANCELLED'});
             await expect(controller.getById(id)).resolves.toMatchObject({status: 'CANCELLED'});

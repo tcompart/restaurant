@@ -1,4 +1,6 @@
-import {closeDatabaseConnections, getReservationRepository, getTableEventStore} from "./service-injection";
+import {someUserId} from "../auth/auth.test.fixture";
+import {DatabaseUserRepository, InMemoryAuthenticationRepository} from "../auth/auth.repository";
+import {closeDatabaseConnections, getAuthPrismaClient, getAuthRepository, getReservationRepository, getTableEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
@@ -8,7 +10,7 @@ describe('service-injection', () => {
 
   const reservation = {
     at: today,
-    email: 'my@mail.com'
+    userId: someUserId
   } as Reservation;
 
   test('creates by default FakeDatabase', () => {
@@ -27,8 +29,23 @@ describe('service-injection', () => {
     }
   });
 
-  async function withEnv(env: {NODE_ENV?: string; DATABASE_URL?: string}, run: () => Promise<void>) {
-    const previous = {NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL};
+  test('reuses the in-memory authentication repository between requests outside PROD', async () => {
+    await withEnv({NODE_ENV: 'test'}, async () => {
+      expect(getAuthRepository()).toBeInstanceOf(InMemoryAuthenticationRepository);
+      expect(getAuthRepository()).toBe(getAuthRepository());
+    });
+  });
+
+  async function withEnv(
+    env: {NODE_ENV?: string; STORAGE_PROVIDER?: string; RESERVATION_DATABASE_URL?: string; AUTH_DATABASE_URL?: string},
+    run: () => Promise<void>
+  ) {
+    const previous = {
+      NODE_ENV: process.env.NODE_ENV,
+      STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+      RESERVATION_DATABASE_URL: process.env.RESERVATION_DATABASE_URL,
+      AUTH_DATABASE_URL: process.env.AUTH_DATABASE_URL
+    };
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -43,8 +60,24 @@ describe('service-injection', () => {
     }
   }
 
+  test('uses database repositories outside PROD when STORAGE_PROVIDER is postgres', async () => {
+    await withEnv({
+      NODE_ENV: 'LOCAL',
+      STORAGE_PROVIDER: 'postgres',
+      RESERVATION_DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant',
+      AUTH_DATABASE_URL: 'postgresql://auth:secret@db.example:5432/restaurant'
+    }, async () => {
+      try {
+        expect(getReservationRepository()).toBeInstanceOf(DatabaseReservationRepository);
+        expect(getAuthRepository()).toBeInstanceOf(DatabaseUserRepository);
+      } finally {
+        await closeDatabaseConnections();
+      }
+    });
+  });
+
   test.each(['PROD', 'prod'])('uses the database repository when NODE_ENV is %s', async nodeEnv => {
-    await withEnv({NODE_ENV: nodeEnv, DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
+    await withEnv({NODE_ENV: nodeEnv, RESERVATION_DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
       try {
         expect(getReservationRepository()).toBeInstanceOf(DatabaseReservationRepository);
       } finally {
@@ -54,7 +87,7 @@ describe('service-injection', () => {
   });
 
   test('shares one database connection pool per process in PROD', async () => {
-    await withEnv({NODE_ENV: 'PROD', DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
+    await withEnv({NODE_ENV: 'PROD', RESERVATION_DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
       try {
         expect(getReservationRepository()).toBe(getReservationRepository());
         expect(getTableEventStore()).toBe(getTableEventStore());
@@ -66,9 +99,27 @@ describe('service-injection', () => {
     });
   });
 
-  test('refuses to start in PROD without DATABASE_URL', async () => {
-    await withEnv({NODE_ENV: 'PROD', DATABASE_URL: undefined}, async () => {
-      expect(() => getReservationRepository()).toThrow('DATABASE_URL must be set when NODE_ENV is PROD');
+  test('closes initialized clients and permits repeated cleanup', async () => {
+    await withEnv({NODE_ENV: 'test'}, async () => {
+      await closeDatabaseConnections();
+      const client = getAuthPrismaClient();
+      const disconnect = jest.spyOn(client, '$disconnect');
+      try {
+        await closeDatabaseConnections();
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        await closeDatabaseConnections();
+        expect(disconnect).toHaveBeenCalledTimes(1);
+        expect(getAuthPrismaClient()).not.toBe(client);
+      } finally {
+        disconnect.mockRestore();
+        await closeDatabaseConnections();
+      }
+    });
+  });
+
+  test('refuses to start in PROD without RESERVATION_DATABASE_URL', async () => {
+    await withEnv({NODE_ENV: 'PROD', RESERVATION_DATABASE_URL: undefined}, async () => {
+      expect(() => getReservationRepository()).toThrow('RESERVATION_DATABASE_URL must be set when NODE_ENV is PROD');
     });
   });
 
@@ -76,7 +127,7 @@ describe('service-injection', () => {
     const database = new InMemoryReservationRepository();
     database.create(reservation);
     expect(database[0]).toBeInstanceOf(ReservationImpl);
-    expect(database[0].email).toBe('my@mail.com');
+    expect(database[0].userId).toBe(someUserId);
     expect(database[0].id).toBeDefined();
   })
 
@@ -86,7 +137,7 @@ describe('service-injection', () => {
     const reservations =  database.read(today);
     await expect(reservations).resolves.toHaveLength(1);
     const stored = database.pop();
-    expect(stored?.email).toBe('my@mail.com');
+    expect(stored?.userId).toBe(someUserId);
   });
 
   test('can delete created reservations', async () => {

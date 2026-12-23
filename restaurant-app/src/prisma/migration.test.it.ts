@@ -12,12 +12,13 @@ import {TableDto} from "../table/table";
 
 const MIGRATIONS_DIR = join(__dirname, "../../prisma/migrations");
 const EVENT_STREAM_MIGRATION = "20261217100000_table_as_event_stream";
+const USER_MANAGEMENT_MIGRATION = "20261218200000_user_management";
 const MIGRATIONS = readdirSync(MIGRATIONS_DIR, {withFileTypes: true})
     .filter(entry => entry.isDirectory())
     .map(entry => entry.name)
     .sort();
 const BEFORE_EVENT_STREAM = MIGRATIONS.filter(name => name < EVENT_STREAM_MIGRATION);
-const FROM_EVENT_STREAM = MIGRATIONS.filter(name => name >= EVENT_STREAM_MIGRATION);
+const FROM_EVENT_STREAM = MIGRATIONS.filter(name => name >= EVENT_STREAM_MIGRATION && name < USER_MANAGEMENT_MIGRATION);
 
 function databaseUrl(database: string): string {
     const url = new URL(getDatabaseUrl("postgresql://postgres:postgres@localhost:5432/postgres"));
@@ -108,6 +109,46 @@ describe("migration to the table event stream", () => {
 
         const table = await new TableService(eventStore, view).createTable(new TableDto({minCapacity: 2, maxCapacity: 4, name: "Neu", shape: "round"}));
         expect(await view.getAllTables()).toEqual([table]);
+    });
+
+    test("user migration removes legacy reservations and their links but retains tables", async () => {
+        await withClient(databaseUrl(database), async client => {
+            await applyMigrations(client, MIGRATIONS.filter(name => name < USER_MANAGEMENT_MIGRATION));
+            await client.query(`INSERT INTO "Table" ("id") VALUES ('table1')`);
+            await client.query(`INSERT INTO "Reservation" ("id", "at", "name", "email", "quantity") VALUES ('r1', now(), 'Guest', 'guest@example.com', 2)`);
+            await client.query(`INSERT INTO "ReservationTable" ("reservationId", "tableId") VALUES ('r1', 'table1')`);
+            await client.query(`INSERT INTO "ReservationTask" ("id", "reservationId", "taskType", "reason", "dueAt", "createdBy")
+                                VALUES ('task1', 'r1', 'PREPARE_TABLE', 'Prepare', now(), 'system')`);
+            await client.query(`INSERT INTO "ReservationTaskTable" ("taskId", "tableId") VALUES ('task1', 'table1')`);
+
+            await applyMigrations(client, [USER_MANAGEMENT_MIGRATION]);
+
+            for (const table of ["Reservation", "ReservationTable", "ReservationTask", "ReservationTaskTable"]) {
+                const result = await client.query(`SELECT count(*)::int AS count FROM "${table}"`);
+                expect(result.rows[0].count).toBe(0);
+            }
+            expect((await client.query(`SELECT "id" FROM "Table"`)).rows).toEqual([{id: "table1"}]);
+            const columns = await client.query(`SELECT column_name, is_nullable FROM information_schema.columns
+                                                WHERE table_schema = 'public' AND table_name = 'Reservation'
+                                                  AND column_name IN ('name', 'email', 'userId')`);
+            expect(columns.rows).toEqual([{column_name: "userId", is_nullable: "NO"}]);
+        });
+    });
+
+    test("user migration permits multiple pending registrations without passwords or phone numbers", async () => {
+        await withClient(databaseUrl(database), async client => {
+            await applyMigrations(client, MIGRATIONS.filter(name => name <= USER_MANAGEMENT_MIGRATION));
+            const result = await client.query(
+                `INSERT INTO "auth"."User" ("id", "name", "emailEnc", "emailHash", "updatedAt")
+                 VALUES ('user1', 'First', 'encrypted1', 'hash1', now()),
+                        ('user2', 'Second', 'encrypted2', 'hash2', now())
+                 RETURNING "phoneEnc", "phoneHash", "passwordHash", "is_verified"`
+            );
+            expect(result.rows).toEqual([
+                {phoneEnc: null, phoneHash: null, passwordHash: null, is_verified: false},
+                {phoneEnc: null, phoneHash: null, passwordHash: null, is_verified: false},
+            ]);
+        });
     });
 
     describe("on a database with the former schema, tables and events", () => {
@@ -281,7 +322,7 @@ describe("migration to the reservation status", () => {
         const rows = await withClient(databaseUrl(database), async client => {
             await applyMigrations(client, MIGRATIONS.filter(name => name < STATUS_MIGRATION));
             await client.query(`INSERT INTO "Reservation" ("id", "at", "name", "email", "quantity") VALUES ('existing', now(), 'Alt', 'alt@example.com', 2)`);
-            await applyMigrations(client, MIGRATIONS.filter(name => name >= STATUS_MIGRATION));
+            await applyMigrations(client, [STATUS_MIGRATION]);
             await client.query(`INSERT INTO "Reservation" ("id", "at", "name", "email", "quantity") VALUES ('new', now(), 'Neu', 'neu@example.com', 2)`);
             return client.query(`SELECT "id", "status" FROM "Reservation" ORDER BY "id"`);
         });
