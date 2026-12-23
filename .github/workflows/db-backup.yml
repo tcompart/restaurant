@@ -38,12 +38,15 @@ jobs:
       BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
 
     steps:
-      - name: Install postgresql-client-18 and age
+      - name: Install postgresql-client-18 and age v1.4.0
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ca-certificates age postgresql-common
+          sudo apt-get install -y --no-install-recommends ca-certificates curl postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-client-18
+          curl -fsSL "https://github.com" \
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+          age --version
           aws --version
 
       - name: Setup flyctl
@@ -123,17 +126,16 @@ jobs:
       BACKUP_AGE_PRIVATE_KEY: ${{ secrets.BACKUP_AGE_PRIVATE_KEY }}
 
     steps:
-      - name: Install postgresql-client-18, age, and AWS CLI
+      - name: Install postgresql-client-18 and age v1.4.0
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg age awscli
-          sudo install -d /usr/share/postgresql-common/pgdg
-          curl -fsSL https://postgresql.org \
-            | sudo gpg --dearmor -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
-          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] https://postgresql.org $(lsb_release -cs)-pgdg main" \
-            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
-          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y --no-install-recommends postgresql-client-18
+          curl -fsSL "https://github.com" \
+            | sudo tar -xz -C /usr/local/bin --strip-components=1 age/age age/age-keygen
+          age --version
+          aws --version
 
       - name: Download, decrypt, restore, and verify row counts
         run: |
