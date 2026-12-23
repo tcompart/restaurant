@@ -1,11 +1,26 @@
-import {AuthenticatedUser} from "./user";
-import {AuthService, CompleteRegistrationInput, LoginInput, RegisterInput} from "./auth.service";
+import {AuthenticatedUser, ManagedUser, UserRole} from "./user";
+import {
+    AuthService,
+    CompleteRegistrationInput,
+    LoginInput,
+    PromoteInitialAdminInput,
+    RegisterInitialAdminInput,
+    RegisterInput
+} from "./auth.service";
 
 export class AuthController {
     constructor(private readonly service: AuthService) {}
 
     register(input: RegisterInput): ReturnType<AuthService["register"]> {
         return this.service.register(input);
+    }
+
+    registerInitialAdmin(input: RegisterInitialAdminInput): ReturnType<AuthService["registerInitialAdmin"]> {
+        return this.service.registerInitialAdmin(input);
+    }
+
+    promoteInitialAdmin(input: PromoteInitialAdminInput): ReturnType<AuthService["promoteInitialAdmin"]> {
+        return this.service.promoteInitialAdmin(input);
     }
 
     completeRegistration(input: CompleteRegistrationInput): ReturnType<AuthService["completeRegistration"]> {
@@ -18,5 +33,13 @@ export class AuthController {
 
     verifyToken(token: string): Promise<AuthenticatedUser> {
         return this.service.verifyToken(token);
+    }
+
+    listUsers(): Promise<ManagedUser[]> {
+        return this.service.listUsers();
+    }
+
+    updateUserRoles(userId: string, roles: UserRole[]): Promise<ManagedUser> {
+        return this.service.updateUserRoles(userId, roles);
     }
 }

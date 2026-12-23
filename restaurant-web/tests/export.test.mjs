@@ -42,6 +42,22 @@ test("the login page contains the required fields", async () => {
   assert.match(html, /<input[^>]*id="password"[^>]*type="password"/);
 });
 
+test("the admin setup page contains the setup form", async () => {
+  const html = await readFile(new URL("../out/admin-setup/index.html", import.meta.url), "utf8");
+
+  assert.match(html, /<h1>Admin-Einrichtung<\/h1>/);
+  assert.match(html, /<form method="post"/);
+  assert.match(html, /<input[^>]*id="setup-token"/);
+  assert.match(html, /<input[^>]*id="name"/);
+  assert.match(html, /<input[^>]*id="email"[^>]*type="email"/);
+});
+
+test("the admin page contains the user management heading", async () => {
+  const html = await readFile(new URL("../out/admin/index.html", import.meta.url), "utf8");
+
+  assert.match(html, /<h1>Admin-Bereich<\/h1>/);
+});
+
 test("the configured API URL is embedded in the exported frontend", {
   skip: !process.env.NEXT_PUBLIC_API_BASE_URL
 }, async () => {

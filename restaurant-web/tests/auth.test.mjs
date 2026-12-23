@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import {afterEach, test} from "node:test";
-import {AuthRequestError, completeRegistration, errorMessage, login, register, verifySession} from "../lib/auth.ts";
+import {
+  AuthRequestError,
+  completeRegistration,
+  errorMessage,
+  listUsers,
+  login,
+  promoteInitialAdmin,
+  register,
+  registerInitialAdmin,
+  updateUserRoles,
+  verifySession
+} from "../lib/auth.ts";
 import {InvalidFormDataError} from "../lib/form-data.ts";
 
 const originalFetch = globalThis.fetch;
@@ -46,11 +57,53 @@ test("surfaces API errors and invalid responses", async () => {
   await assert.rejects(() => login("x@example.com", "wrong"), /Ungültige Antwort/);
 });
 
+test("sends initial admin registration and promotion using the backend contract", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({url, options});
+    return Response.json(calls.length === 1
+      ? {user: {id: "admin-1"}}
+      : {token: "admin-token", user: {id: "user-1", name: "Alex", roles: ["USER", "ADMIN"]}});
+  };
+  assert.equal(await registerInitialAdmin("setup-token", "Admin", "admin@example.com"), undefined);
+  const result = await promoteInitialAdmin("setup-token", "alex@example.com", "secret");
+  assert.deepEqual(result.user.roles, ["USER", "ADMIN"]);
+  assert.match(calls[0].url, /\/auth\/admin\/setup\/register$/);
+  assert.deepEqual(JSON.parse(calls[0].options.body), {
+    setupToken: "setup-token", name: "Admin", email: "admin@example.com"
+  });
+  assert.match(calls[1].url, /\/auth\/admin\/setup\/promote$/);
+  assert.deepEqual(JSON.parse(calls[1].options.body), {
+    setupToken: "setup-token", email: "alex@example.com", password: "secret"
+  });
+});
+
+test("lists verified users and updates roles through admin endpoints", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({url, options});
+    return Response.json(calls.length === 1
+      ? {users: [{id: "u1", name: "Bob", email: "bob@example.com", roles: ["USER"]}]}
+      : {user: {id: "u1", name: "Bob", email: "bob@example.com", roles: ["USER", "STAFF"]}});
+  };
+  const users = await listUsers("admin-token");
+  assert.equal(users.length, 1);
+  assert.equal(users[0].email, "bob@example.com");
+  const updated = await updateUserRoles("admin-token", "u1", ["USER", "STAFF"]);
+  assert.deepEqual(updated.roles, ["USER", "STAFF"]);
+  assert.match(calls[0].url, /\/admin\/users$/);
+  assert.equal(calls[0].options.headers.Authorization, "Bearer admin-token");
+  assert.match(calls[1].url, /\/admin\/users\/u1\/roles$/);
+  assert.equal(calls[1].options.method, "PATCH");
+  assert.deepEqual(JSON.parse(calls[1].options.body), {roles: ["USER", "STAFF"]});
+});
+
 test("provides appropriate messages for authentication and form errors", () => {
   const cases = [
     [new InvalidFormDataError(), "Bitte überprüfe deine Angaben."],
     [new AuthRequestError(400), "Bitte überprüfe deine Angaben."],
     [new AuthRequestError(401), "Die Zugangsdaten oder der Bestätigungscode sind ungültig oder abgelaufen."],
+    [new AuthRequestError(403), "Du hast keine Berechtigung für diese Aktion."],
     [new AuthRequestError(409), "Für diese Kontaktdaten besteht bereits ein Konto."],
     [new AuthRequestError(503), "Die Registrierung ist derzeit nicht verfügbar."],
     [new AuthRequestError(500), "Der Authentifizierungsdienst ist nicht erreichbar oder hat eine ungültige Antwort gesendet."],

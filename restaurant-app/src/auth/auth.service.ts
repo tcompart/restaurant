@@ -2,13 +2,16 @@ import jwt, {JwtPayload} from "jsonwebtoken";
 import {AuthenticationRepository} from "./auth.repository";
 import {
     AccountAlreadyExistsError,
+    AdminSetupUnavailableError,
     InvalidAuthRequestError,
     InvalidCredentialsError,
     InvalidTokenError,
+    UserNotFoundError,
     VerificationDeliveryUnavailableError
 } from "./auth.errors";
+import {AdminSetupStore} from "./admin.setup";
 import {SecurityCodec} from "./encryption/security";
-import {AuthenticatedUser, NewPendingUser, PendingUser, User, UserRole} from "./user";
+import {AuthenticatedUser, ManagedUser, NewPendingUser, PendingUser, User, UserRole} from "./user";
 import {EmailNotifier} from "./notifier/notifier.types";
 
 const TOKEN_LIFETIME_SECONDS = 60 * 60;
@@ -27,6 +30,17 @@ function isValidEmail(email: string): boolean {
     return lastDot > 0 && lastDot < parts[1].length - 1;
 }
 
+function maskEmail(email: string): string {
+    const atIndex = email.indexOf("@");
+    if (atIndex <= 0 || atIndex === email.length - 1) {
+        return "***";
+    }
+    const local = email.slice(0, atIndex);
+    const domain = email.slice(atIndex + 1);
+    const maskedLocal = local.length <= 1 ? "*" : `${local[0]}***`;
+    return `${maskedLocal}@${domain}`;
+}
+
 export interface RegisterInput {
     name: string;
     email: string;
@@ -43,6 +57,14 @@ export interface LoginInput {
     password: string;
 }
 
+export interface RegisterInitialAdminInput extends RegisterInput {
+    setupToken: string;
+}
+
+export interface PromoteInitialAdminInput extends LoginInput {
+    setupToken: string;
+}
+
 export interface RegistrationResult {
     user: PendingUser;
 }
@@ -57,7 +79,8 @@ export class AuthService {
         private readonly repository: AuthenticationRepository,
         private readonly codec: SecurityCodec,
         private readonly jwtSecret: string,
-        private readonly getVerificationDelivery?: () => VerificationDelivery
+        private readonly getVerificationDelivery?: () => VerificationDelivery,
+        private readonly adminSetup?: AdminSetupStore
     ) {
         if (Buffer.byteLength(jwtSecret) < 32) {
             throw new Error("AUTH_JWT_SECRET must be at least 32 bytes");
@@ -65,6 +88,48 @@ export class AuthService {
     }
 
     async register(input: RegisterInput): Promise<RegistrationResult> {
+        return this.registerWithRoles(input, ["USER"]);
+    }
+
+    async registerInitialAdmin(input: RegisterInitialAdminInput): Promise<RegistrationResult> {
+        await this.ensureAdminSetupAvailable(input?.setupToken);
+        return this.registerWithRoles(input, ["ADMIN"], () => {
+            if (!this.adminSetup!.consume(input.setupToken)) {
+                throw new InvalidTokenError();
+            }
+        });
+    }
+
+    async promoteInitialAdmin(input: PromoteInitialAdminInput): Promise<{token: string; user: AuthenticatedUser}> {
+        await this.ensureAdminSetupAvailable(input?.setupToken);
+        const user = await this.authenticateCredentials(input);
+        if (!this.adminSetup!.consume(input.setupToken)) {
+            throw new InvalidTokenError();
+        }
+        const promoted = await this.repository.promoteToAdmin(user.id);
+        if (!promoted) {
+            throw new AdminSetupUnavailableError();
+        }
+        return {
+            token: this.createToken(promoted),
+            user: this.toAuthenticatedUser(promoted)
+        };
+    }
+
+    private async ensureAdminSetupAvailable(setupToken: unknown): Promise<void> {
+        if (!this.adminSetup || (await this.repository.hasAdmin())) {
+            throw new AdminSetupUnavailableError();
+        }
+        if (typeof setupToken !== "string" || !this.adminSetup.isValid(setupToken)) {
+            throw new InvalidTokenError();
+        }
+    }
+
+    private async registerWithRoles(
+        input: RegisterInput,
+        roles: UserRole[],
+        beforeCreate?: () => void
+    ): Promise<RegistrationResult> {
         if (!this.getVerificationDelivery) {
             throw new VerificationDeliveryUnavailableError();
         }
@@ -75,6 +140,8 @@ export class AuthService {
         const existingEmail = await this.repository.findByEmailHashes(emailHashes);
         if (existingEmail) throw new AccountAlreadyExistsError();
 
+        beforeCreate?.();
+
         const pendingUser: NewPendingUser = {
             name: registration.name,
             emailEnc: this.codec.emailEnc(registration.email),
@@ -84,7 +151,8 @@ export class AuthService {
         const user = await this.repository.createPendingUserWithToken(
             pendingUser,
             tokenHash,
-            new Date(Date.now() + EMAIL_VERIFICATION_LIFETIME_MS)
+            new Date(Date.now() + EMAIL_VERIFICATION_LIFETIME_MS),
+            roles
         );
 
         const verificationUrl = new URL(delivery.pageUrl);
@@ -143,6 +211,14 @@ export class AuthService {
     }
 
     async login(input: LoginInput): Promise<{token: string; user: AuthenticatedUser}> {
+        const user = await this.authenticateCredentials(input);
+        return {
+            token: this.createToken(user),
+            user: this.toAuthenticatedUser(user)
+        };
+    }
+
+    private async authenticateCredentials(input: LoginInput): Promise<User> {
         if (!input || typeof input.email !== "string" || input.email.length > 254 ||
             typeof input.password !== "string" || input.password.length > 128) {
             throw new InvalidAuthRequestError("Email and password are required.");
@@ -154,10 +230,7 @@ export class AuthService {
             throw new InvalidCredentialsError();
         }
 
-        return {
-            token: this.createToken(user),
-            user: this.toAuthenticatedUser(user)
-        };
+        return user;
     }
 
     async verifyToken(token: string): Promise<AuthenticatedUser> {
@@ -184,6 +257,26 @@ export class AuthService {
         const user = await this.repository.findById(payload.sub!);
         if (!user?.is_verified) throw new InvalidTokenError();
         return this.toAuthenticatedUser(user);
+    }
+
+    async listUsers(): Promise<ManagedUser[]> {
+        const users = await this.repository.listVerifiedUsers();
+        return users.map(user => this.toManagedUser(user));
+    }
+
+    async updateUserRoles(userId: string, roles: UserRole[]): Promise<ManagedUser> {
+        if (typeof userId !== "string" || userId.trim().length === 0) {
+            throw new InvalidAuthRequestError("User id is required.");
+        }
+        if (!Array.isArray(roles) || roles.length === 0 || !roles.every(role => VALID_ROLES.has(role))) {
+            throw new InvalidAuthRequestError("At least one valid role is required.");
+        }
+        const uniqueRoles = [...new Set(roles)];
+        const updated = await this.repository.updateUserRoles(userId, uniqueRoles);
+        if (!updated) {
+            throw new UserNotFoundError();
+        }
+        return this.toManagedUser(updated);
     }
 
     private validateRegistration(input: RegisterInput): RegisterInput {
@@ -251,5 +344,14 @@ export class AuthService {
 
     private toAuthenticatedUser(user: User): AuthenticatedUser {
         return {id: user.id, name: user.name, roles: user.roles};
+    }
+
+    private toManagedUser(user: User): ManagedUser {
+        return {
+            id: user.id,
+            name: user.name,
+            email: maskEmail(this.codec.emailDec(user.emailEnc).value),
+            roles: user.roles
+        };
     }
 }

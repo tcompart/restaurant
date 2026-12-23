@@ -5,6 +5,7 @@ import {AuthService} from "./auth/auth.service";
 import {InMemoryAuthenticationRepository} from "./auth/auth.repository";
 import {InvalidTokenError} from "./auth/auth.errors";
 import * as authRoutes from "./auth/auth.routes";
+import * as serviceInjection from "./bootstrap/service-injection";
 import {createKeyRingFromEnv, createSecurityCodec} from "./auth/encryption/security";
 import {AuthenticatedUser} from "./auth/user";
 import {stubServices} from "./http/http.test.fixture";
@@ -13,6 +14,9 @@ import {InMemoryReservationRepository} from "./reservation/reservation.repositor
 
 describe("access through the application", () => {
     let reservations: InMemoryReservationRepository;
+    let authRepository: InMemoryAuthenticationRepository;
+    let authService: AuthService;
+    let codec: ReturnType<typeof createSecurityCodec>;
     let taskRepository: Awaited<ReturnType<typeof stubServices>>["taskRepository"];
     let firstTable: Awaited<ReturnType<typeof stubServices>>["firstTable"];
     let at: Date;
@@ -25,13 +29,17 @@ describe("access through the application", () => {
 
     beforeEach(async () => {
         ({reservationRepository: reservations, taskRepository, firstTable} = await stubServices());
-        const codec = createSecurityCodec(createKeyRingFromEnv({
+        codec = createSecurityCodec(createKeyRingFromEnv({
             ACTIVE_KEY_ID: "test",
             APP_MASTER_KEYS: `test:${Buffer.alloc(32, 1).toString("base64url")}`
         }));
-        const controller = new AuthController(new AuthService(
-            new InMemoryAuthenticationRepository(), codec, "test-secret-with-at-least-32-bytes"
-        ));
+        authRepository = new InMemoryAuthenticationRepository();
+        const jwtSecret = "test-secret-with-at-least-32-bytes";
+        jest.spyOn(serviceInjection, "getAuthRepository").mockReturnValue(authRepository);
+        jest.spyOn(serviceInjection, "getSecurityCodec").mockReturnValue(codec);
+        jest.spyOn(serviceInjection, "getAuthJwtSecret").mockReturnValue(jwtSecret);
+        authService = new AuthService(authRepository, codec, jwtSecret);
+        const controller = new AuthController(authService);
         jest.spyOn(controller, "verifyToken").mockImplementation(async token => {
             const user = users[token];
             if (!user) throw new InvalidTokenError();
@@ -277,5 +285,61 @@ describe("access through the application", () => {
 
     it("allows registration verification requests without authentication", async () => {
         await request(app).post("/auth/verify").send({}).expect(400);
+    });
+
+    describe("admin user management routes", () => {
+        async function createVerifiedUser(name: string, email: string) {
+            const verification = codec.verifyTokenCreate();
+            await authRepository.createPendingUserWithToken({
+                name,
+                emailEnc: codec.emailEnc(email),
+                emailHash: codec.emailHash(email)
+            }, verification.tokenHash, new Date(Date.now() + 60_000));
+            return (await authService.completeRegistration({
+                verificationToken: verification.rawToken,
+                phone: "+491234567890",
+                password: "example-password"
+            })).user;
+        }
+
+        it("rejects unauthenticated access to user list with 401", async () => {
+            await request(app).get("/admin/users").expect(401);
+        });
+
+        it.each(["alice", "staff"])("forbids %s from listing users with 403", async role => {
+            await request(app).get("/admin/users").auth(role, {type: "bearer"}).expect(403);
+        });
+
+        it("allows admin to list verified users with masked emails", async () => {
+            const verifiedUser = await createVerifiedUser("Alice", "alice@example.com");
+
+            const result = await request(app).get("/admin/users").auth("admin", {type: "bearer"}).expect(200);
+
+            expect(result.body.users).toEqual([
+                {id: verifiedUser.id, name: "Alice", email: "a***@example.com", roles: ["USER"]}
+            ]);
+        });
+
+        it("rejects unauthenticated role updates with 401", async () => {
+            await request(app).patch("/admin/users/alice/roles").send({roles: ["USER", "STAFF"]}).expect(401);
+        });
+
+        it.each(["alice", "staff"])("forbids %s from updating user roles with 403", async role => {
+            await request(app).patch("/admin/users/alice/roles").auth(role, {type: "bearer"})
+                .send({roles: ["USER", "STAFF"]}).expect(403);
+        });
+
+        it("allows admin to update a user's roles", async () => {
+            const verifiedUser = await createVerifiedUser("Alice", "alice@example.com");
+
+            const result = await request(app).patch(`/admin/users/${verifiedUser.id}/roles`)
+                .auth("admin", {type: "bearer"})
+                .send({roles: ["USER", "STAFF"]})
+                .expect(200);
+
+            expect(result.body.user).toEqual({
+                id: verifiedUser.id, name: "Alice", email: "a***@example.com", roles: ["USER", "STAFF"]
+            });
+        });
     });
 });

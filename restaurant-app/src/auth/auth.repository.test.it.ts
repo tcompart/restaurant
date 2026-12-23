@@ -1,6 +1,6 @@
 import {randomUUID} from "node:crypto";
 import {createAuthPrismaClient} from "../prisma/client";
-import {AccountAlreadyExistsError} from "./auth.errors";
+import {AccountAlreadyExistsError, LastAdminRemovalError} from "./auth.errors";
 import {DatabaseUserRepository, RegistrationDetails} from "./auth.repository";
 
 const prisma = createAuthPrismaClient();
@@ -105,5 +105,69 @@ describe("DatabaseUserRepository integration", () => {
             {name: "Rollback", emailEnc: "encrypted", emailHash}, token, expiresAt
         )).rejects.toBeInstanceOf(AccountAlreadyExistsError);
         await expect(repository.findByEmailHashes([emailHash])).resolves.toBeUndefined();
+    });
+
+    describe("initial admin setup", () => {
+        afterEach(async () => {
+            await prisma.user.deleteMany({where: {id: {in: userIds}}});
+            userIds.length = 0;
+        });
+
+        it("recognizes an admin only after verification", async () => {
+            const key = `${prefix}-admin-${sequence++}`;
+            const admin = await repository.createPendingUserWithToken(
+                {name: "Initial Admin", emailEnc: `enc-${key}`, emailHash: `email-${key}`},
+                `token-${key}`,
+                expiresAt,
+                ["ADMIN"]
+            );
+            userIds.push(admin.id);
+
+            await expect(repository.hasAdmin()).resolves.toBe(false);
+
+            await repository.completeRegistration(`token-${key}`, now, details(key));
+
+            await expect(repository.hasAdmin()).resolves.toBe(true);
+        });
+
+        it("promotes a verified user to ADMIN only while no admin exists", async () => {
+            const first = await createPending();
+            const second = await createPending();
+            await repository.completeRegistration(first.token, now, details(`${prefix}-promote-1`));
+            await repository.completeRegistration(second.token, now, details(`${prefix}-promote-2`));
+
+            const promoted = await repository.promoteToAdmin(first.user.id);
+            const secondPromotion = await repository.promoteToAdmin(second.user.id);
+
+            expect(promoted?.roles).toEqual(["USER", "ADMIN"]);
+            expect(secondPromotion).toBeUndefined();
+        });
+    });
+
+    describe("admin user management", () => {
+        afterEach(async () => {
+            await prisma.user.deleteMany({where: {id: {in: userIds}}});
+            userIds.length = 0;
+        });
+
+        it("lists only verified users and updates roles while protecting the last admin", async () => {
+            const pendingOnly = await createPending();
+            const first = await createPending();
+            const second = await createPending();
+            await repository.completeRegistration(first.token, now, details(`${prefix}-manage-1`));
+            await repository.completeRegistration(second.token, now, details(`${prefix}-manage-2`));
+            await repository.promoteToAdmin(first.user.id);
+
+            const listedIds = (await repository.listVerifiedUsers()).map(user => user.id);
+            expect(listedIds).toContain(first.user.id);
+            expect(listedIds).toContain(second.user.id);
+            expect(listedIds).not.toContain(pendingOnly.user.id);
+
+            const promotedStaff = await repository.updateUserRoles(second.user.id, ["USER", "STAFF"]);
+            expect(promotedStaff?.roles).toEqual(["USER", "STAFF"]);
+
+            await expect(repository.updateUserRoles(first.user.id, ["USER"]))
+                .rejects.toBeInstanceOf(LastAdminRemovalError);
+        });
     });
 });

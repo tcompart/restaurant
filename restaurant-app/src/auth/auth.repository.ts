@@ -1,7 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {Prisma, PrismaClient} from "@prisma/client";
-import {AccountAlreadyExistsError} from "./auth.errors";
-import {NewPendingUser, User} from "./user";
+import {AccountAlreadyExistsError, LastAdminRemovalError} from "./auth.errors";
+import {NewPendingUser, User, UserRole} from "./user";
 
 export interface RegistrationDetails {
     phoneEnc: string;
@@ -11,12 +11,16 @@ export interface RegistrationDetails {
 }
 
 export interface AuthenticationRepository {
-    createPendingUserWithToken(user: NewPendingUser, tokenHash: string, expiresAt: Date): Promise<User>;
+    createPendingUserWithToken(user: NewPendingUser, tokenHash: string, expiresAt: Date, roles?: UserRole[]): Promise<User>;
     hasValidEmailVerificationToken(tokenHash: string, now: Date): Promise<boolean>;
     findByEmailHashes(hashes: string[]): Promise<User | undefined>;
     findByPhoneHashes(hashes: string[]): Promise<User | undefined>;
     findById(id: string): Promise<User | undefined>;
     completeRegistration(tokenHash: string, now: Date, details: RegistrationDetails): Promise<User | undefined>;
+    hasAdmin(): Promise<boolean>;
+    promoteToAdmin(userId: string): Promise<User | undefined>;
+    listVerifiedUsers(): Promise<User[]>;
+    updateUserRoles(userId: string, roles: UserRole[]): Promise<User | undefined>;
 }
 
 interface StoredVerificationToken {
@@ -28,7 +32,12 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
     private readonly users = new Map<string, User>();
     private readonly verificationTokens = new Map<string, StoredVerificationToken>();
 
-    async createPendingUserWithToken(user: NewPendingUser, tokenHash: string, expiresAt: Date): Promise<User> {
+    async createPendingUserWithToken(
+        user: NewPendingUser,
+        tokenHash: string,
+        expiresAt: Date,
+        roles: UserRole[] = ["USER"]
+    ): Promise<User> {
         const duplicateEmail = [...this.users.values()].some(existing => existing.emailHash === user.emailHash);
         if (duplicateEmail) {
             throw new AccountAlreadyExistsError();
@@ -40,7 +49,7 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
             phoneEnc: null,
             phoneHash: null,
             passwordHash: null,
-            roles: ["USER"],
+            roles: [...roles],
             is_verified: false,
             is_email_verified: false,
             is_phone_verified: false
@@ -103,6 +112,49 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
         this.verificationTokens.delete(tokenHash);
         return verifiedUser;
     }
+
+    async hasAdmin(): Promise<boolean> {
+        return [...this.users.values()].some(user => user.is_verified && user.roles.includes("ADMIN"));
+    }
+
+    async promoteToAdmin(userId: string): Promise<User | undefined> {
+        if (await this.hasAdmin()) {
+            return undefined;
+        }
+        const user = this.users.get(userId);
+        if (!user?.is_verified) {
+            return undefined;
+        }
+        const roles: UserRole[] = user.roles.includes("ADMIN") ? [...user.roles] : [...user.roles, "ADMIN"];
+        const updated: User = {...user, roles};
+        this.users.set(updated.id, updated);
+        return updated;
+    }
+
+    async listVerifiedUsers(): Promise<User[]> {
+        return [...this.users.values()]
+            .filter(user => user.is_verified)
+            .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    async updateUserRoles(userId: string, roles: UserRole[]): Promise<User | undefined> {
+        const user = this.users.get(userId);
+        if (!user?.is_verified) {
+            return undefined;
+        }
+        const uniqueRoles = [...new Set(roles)];
+        if (user.roles.includes("ADMIN") && !uniqueRoles.includes("ADMIN")) {
+            const hasOtherAdmin = [...this.users.values()].some(
+                other => other.id !== user.id && other.is_verified && other.roles.includes("ADMIN")
+            );
+            if (!hasOtherAdmin) {
+                throw new LastAdminRemovalError();
+            }
+        }
+        const updated: User = {...user, roles: uniqueRoles};
+        this.users.set(updated.id, updated);
+        return updated;
+    }
 }
 
 export class DatabaseUserRepository implements AuthenticationRepository {
@@ -111,11 +163,12 @@ export class DatabaseUserRepository implements AuthenticationRepository {
     async createPendingUserWithToken(
         user: NewPendingUser,
         tokenHash: string,
-        expiresAt: Date
+        expiresAt: Date,
+        roles: UserRole[] = ["USER"]
     ): Promise<User> {
         try {
             return await this.prisma.$transaction(async transaction => {
-                const createdUser = await transaction.user.create({data: {...user, roles: ["USER"]}});
+                const createdUser = await transaction.user.create({data: {...user, roles}});
                 await transaction.verificationToken.create({
                     data: {
                         token: tokenHash,
@@ -202,6 +255,65 @@ export class DatabaseUserRepository implements AuthenticationRepository {
         } catch (error) {
             this.rethrowDuplicateAccount(error);
         }
+    }
+
+    async hasAdmin(): Promise<boolean> {
+        const admin = await this.prisma.user.findFirst({
+            where: {is_verified: true, roles: {has: "ADMIN"}},
+            select: {id: true}
+        });
+        return admin !== null;
+    }
+
+    async promoteToAdmin(userId: string): Promise<User | undefined> {
+        return this.prisma.$transaction(async transaction => {
+            const existingAdmin = await transaction.user.findFirst({
+                where: {is_verified: true, roles: {has: "ADMIN"}},
+                select: {id: true}
+            });
+            if (existingAdmin) {
+                return undefined;
+            }
+            const user = await transaction.user.findUnique({where: {id: userId}});
+            if (!user?.is_verified) {
+                return undefined;
+            }
+            const roles: UserRole[] = user.roles.includes("ADMIN") ? user.roles : [...user.roles, "ADMIN"];
+            return transaction.user.update({
+                where: {id: user.id},
+                data: {roles}
+            });
+        });
+    }
+
+    async listVerifiedUsers(): Promise<User[]> {
+        return this.prisma.user.findMany({
+            where: {is_verified: true},
+            orderBy: {name: "asc"}
+        });
+    }
+
+    async updateUserRoles(userId: string, roles: UserRole[]): Promise<User | undefined> {
+        const uniqueRoles = [...new Set(roles)];
+        return this.prisma.$transaction(async transaction => {
+            const user = await transaction.user.findUnique({where: {id: userId}});
+            if (!user?.is_verified) {
+                return undefined;
+            }
+            if (user.roles.includes("ADMIN") && !uniqueRoles.includes("ADMIN")) {
+                const otherAdmin = await transaction.user.findFirst({
+                    where: {id: {not: user.id}, is_verified: true, roles: {has: "ADMIN"}},
+                    select: {id: true}
+                });
+                if (!otherAdmin) {
+                    throw new LastAdminRemovalError();
+                }
+            }
+            return transaction.user.update({
+                where: {id: user.id},
+                data: {roles: uniqueRoles}
+            });
+        });
     }
 
     private rethrowDuplicateAccount(error: unknown): never {

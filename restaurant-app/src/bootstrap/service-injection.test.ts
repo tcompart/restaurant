@@ -1,5 +1,5 @@
 import {someUserId} from "../auth/auth.test.fixture";
-import {InMemoryAuthenticationRepository} from "../auth/auth.repository";
+import {DatabaseUserRepository, InMemoryAuthenticationRepository} from "../auth/auth.repository";
 import {closeDatabaseConnections, getAuthPrismaClient, getAuthRepository, getReservationRepository, getTableEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
@@ -36,8 +36,16 @@ describe('service-injection', () => {
     });
   });
 
-  async function withEnv(env: {NODE_ENV?: string; RESERVATION_DATABASE_URL?: string}, run: () => Promise<void>) {
-    const previous = {NODE_ENV: process.env.NODE_ENV, RESERVATION_DATABASE_URL: process.env.RESERVATION_DATABASE_URL};
+  async function withEnv(
+    env: {NODE_ENV?: string; STORAGE_PROVIDER?: string; RESERVATION_DATABASE_URL?: string; AUTH_DATABASE_URL?: string},
+    run: () => Promise<void>
+  ) {
+    const previous = {
+      NODE_ENV: process.env.NODE_ENV,
+      STORAGE_PROVIDER: process.env.STORAGE_PROVIDER,
+      RESERVATION_DATABASE_URL: process.env.RESERVATION_DATABASE_URL,
+      AUTH_DATABASE_URL: process.env.AUTH_DATABASE_URL
+    };
     for (const [key, value] of Object.entries(env)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
@@ -51,6 +59,22 @@ describe('service-injection', () => {
       }
     }
   }
+
+  test('uses database repositories outside PROD when STORAGE_PROVIDER is postgres', async () => {
+    await withEnv({
+      NODE_ENV: 'LOCAL',
+      STORAGE_PROVIDER: 'postgres',
+      RESERVATION_DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant',
+      AUTH_DATABASE_URL: 'postgresql://auth:secret@db.example:5432/restaurant'
+    }, async () => {
+      try {
+        expect(getReservationRepository()).toBeInstanceOf(DatabaseReservationRepository);
+        expect(getAuthRepository()).toBeInstanceOf(DatabaseUserRepository);
+      } finally {
+        await closeDatabaseConnections();
+      }
+    });
+  });
 
   test.each(['PROD', 'prod'])('uses the database repository when NODE_ENV is %s', async nodeEnv => {
     await withEnv({NODE_ENV: nodeEnv, RESERVATION_DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {

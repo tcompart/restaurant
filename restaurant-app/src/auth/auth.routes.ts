@@ -1,8 +1,15 @@
 import {NextFunction, Request, Response} from "express";
-import {getAuthJwtSecret, getAuthRepository, getSecurityCodec, getVerificationDelivery} from "../bootstrap/service-injection";
+import {
+    getAdminSetupStore,
+    getAuthJwtSecret,
+    getAuthRepository,
+    getSecurityCodec,
+    getVerificationDelivery
+} from "../bootstrap/service-injection";
 import {AuthController} from "./auth.controller";
 import {AuthError, InvalidAuthRequestError, InvalidTokenError} from "./auth.errors";
 import {AuthService} from "./auth.service";
+import {UserRole} from "./user";
 import {sendError, sendJson} from "../http/response";
 
 type AuthControllerFactory = () => AuthController;
@@ -10,9 +17,10 @@ type AuthControllerFactory = () => AuthController;
 export function getAuthController(
     repository = getAuthRepository(),
     codec = getSecurityCodec(),
-    jwtSecret = getAuthJwtSecret()
+    jwtSecret = getAuthJwtSecret(),
+    adminSetup = getAdminSetupStore()
 ): AuthController {
-    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery));
+    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery, adminSetup));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -107,6 +115,84 @@ export function verifyTokenRoute(controllerFactory: AuthControllerFactory = getA
 
         try {
             const user = await controllerFactory().verifyToken(match[1]!);
+            sendJson(res, 200, {user});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function registerInitialAdminRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) ||
+            typeof body.setupToken !== "string" ||
+            typeof body.name !== "string" ||
+            typeof body.email !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Setup token, name, and email are required."));
+            return;
+        }
+
+        try {
+            const result = await controllerFactory().registerInitialAdmin({
+                setupToken: body.setupToken,
+                name: body.name,
+                email: body.email
+            });
+            sendJson(res, 201, result);
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function promoteInitialAdminRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) ||
+            typeof body.setupToken !== "string" ||
+            typeof body.email !== "string" ||
+            typeof body.password !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Setup token, email, and password are required."));
+            return;
+        }
+
+        try {
+            const result = await controllerFactory().promoteInitialAdmin({
+                setupToken: body.setupToken,
+                email: body.email,
+                password: body.password
+            });
+            sendJson(res, 200, result);
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function listUsersRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (_req: Request, res: Response, _next: NextFunction) => {
+        try {
+            const users = await controllerFactory().listUsers();
+            sendJson(res, 200, {users});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function updateUserRolesRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const {id} = req.params;
+        const body = req.body;
+        if (typeof id !== "string" || !isRecord(body) || !Array.isArray(body.roles) ||
+            !body.roles.every(role => typeof role === "string")) {
+            sendAuthError(res, new InvalidAuthRequestError("User id and roles array are required."));
+            return;
+        }
+
+        try {
+            const user = await controllerFactory().updateUserRoles(id, body.roles as UserRole[]);
             sendJson(res, 200, {user});
         } catch (error) {
             sendAuthError(res, error);

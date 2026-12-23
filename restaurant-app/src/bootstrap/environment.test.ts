@@ -1,4 +1,12 @@
-import {getAuthDatabaseUrl, getReservationDatabaseUrl, getDatabaseUrl, getPort, isProduction} from "./environment";
+import {
+    getAuthDatabaseUrl,
+    getDatabaseUrl,
+    getPort,
+    getReservationDatabaseUrl,
+    getStorageProvider,
+    isProduction,
+    usesPostgresStorage
+} from "./environment";
 
 describe("environment", () => {
     test.each([
@@ -43,5 +51,24 @@ describe("role database urls", () => {
     it("requires the role urls in PROD", () => {
         expect(() => getReservationDatabaseUrl("fb", {NODE_ENV: "PROD"})).toThrow("RESERVATION_DATABASE_URL must be set when NODE_ENV is PROD");
         expect(() => getAuthDatabaseUrl("fb", {NODE_ENV: "PROD", AUTH_DATABASE_URL: " "})).toThrow("AUTH_DATABASE_URL must be set when NODE_ENV is PROD");
+    });
+});
+
+describe("storage provider", () => {
+    it("defaults to memory outside PROD and allows switching to postgres", () => {
+        expect(getStorageProvider({NODE_ENV: "LOCAL"})).toBe("memory");
+        expect(getStorageProvider({NODE_ENV: "LOCAL", STORAGE_PROVIDER: "memory"})).toBe("memory");
+        expect(getStorageProvider({NODE_ENV: "LOCAL", STORAGE_PROVIDER: " Postgres "})).toBe("postgres");
+        expect(usesPostgresStorage({NODE_ENV: "LOCAL", STORAGE_PROVIDER: "postgres"})).toBe(true);
+    });
+
+    it("always uses postgres in PROD regardless of STORAGE_PROVIDER", () => {
+        expect(getStorageProvider({NODE_ENV: "PROD"})).toBe("postgres");
+        expect(getStorageProvider({NODE_ENV: "PROD", STORAGE_PROVIDER: "memory"})).toBe("postgres");
+    });
+
+    it("rejects unknown STORAGE_PROVIDER values outside PROD", () => {
+        expect(() => getStorageProvider({NODE_ENV: "LOCAL", STORAGE_PROVIDER: "sqlite"}))
+            .toThrow("Unknown STORAGE_PROVIDER: sqlite");
     });
 });

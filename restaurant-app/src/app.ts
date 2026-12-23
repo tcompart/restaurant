@@ -10,7 +10,17 @@ import {
 } from "./reservation/reservation.routes";
 import {changeTableStatusRoute, getTablesRoute} from "./table/table.routes";
 import {completeReservationTaskRoute, getReservationTasksRoute} from "./reservationTask/reservation.task.routes";
-import {completeRegistrationRoute, loginRoute, registerRoute, verifyTokenRoute} from "./auth/auth.routes";
+import {
+  completeRegistrationRoute,
+  listUsersRoute,
+  loginRoute,
+  promoteInitialAdminRoute,
+  registerInitialAdminRoute,
+  registerRoute,
+  updateUserRolesRoute,
+  verifyTokenRoute
+} from "./auth/auth.routes";
+import {bootstrapAdminSetup} from "./auth/admin.setup";
 import TableInitializationService from "./table/table.initialization.service";
 require('node:events').EventEmitter.defaultMaxListeners = 15;
 
@@ -18,7 +28,14 @@ const express = require('express')
 const bodyParser = require('body-parser')
 
 import os from "node:os";
-import {closeDatabaseConnections, getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
+import {
+  closeDatabaseConnections,
+  getAdminSetupPageUrl,
+  getAdminSetupStore,
+  getAuthRepository,
+  getConfiguration,
+  getTableEventStore
+} from "./bootstrap/service-injection";
 import {getPort, isProduction} from "./bootstrap/environment";
 import {frontendCors} from "./http/frontend-cors";
 import {authenticate} from "./auth/authenticate";
@@ -62,6 +79,10 @@ app.post('/auth/register', registerRoute());
 app.post('/auth/verify', completeRegistrationRoute());
 app.post('/auth/login', loginRoute());
 app.get('/auth/verify', verifyTokenRoute());
+app.post('/auth/admin/setup/register', registerInitialAdminRoute());
+app.post('/auth/admin/setup/promote', promoteInitialAdminRoute());
+app.get('/admin/users', authenticate(), requireRole('ADMIN'), listUsersRoute());
+app.patch('/admin/users/:id/roles', authenticate(), requireRole('ADMIN'), updateUserRolesRoute());
 
 app.post('/reservations', authenticate(), createReservationRoute());
 app.get('/reservations/availability', createAvailabilityRoute());
@@ -74,9 +95,14 @@ app.patch('/tables/:tableId/status', authenticate(), requireRole('STAFF', 'ADMIN
 app.get('/tables/tasks', authenticate(), requireRole('STAFF', 'ADMIN'), getReservationTasksRoute());
 app.patch('/tables/tasks/:taskId/complete', authenticate(), requireRole('STAFF', 'ADMIN'), completeReservationTaskRoute());
 
-export async function startServer(tableEvents = getTableEventStore()) {
+export async function startServer(
+  tableEvents = getTableEventStore(),
+  authRepository = getAuthRepository(),
+  adminSetup = getAdminSetupStore()
+) {
   const initializationService = new TableInitializationService(tableEvents);
   await initializationService.initializeTables(getConfiguration().tables);
+  await bootstrapAdminSetup(authRepository, adminSetup, getAdminSetupPageUrl());
   if (shuttingDown) return;
 
   await new Promise<void>((resolve, reject) => {

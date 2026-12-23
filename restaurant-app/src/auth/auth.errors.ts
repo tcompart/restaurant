@@ -38,3 +38,21 @@ export class VerificationDeliveryUnavailableError extends AuthError {
         super("Account registration is unavailable until email delivery is configured.", 503);
     }
 }
+
+export class AdminSetupUnavailableError extends AuthError {
+    constructor() {
+        super("Admin setup is not available.", 403);
+    }
+}
+
+export class UserNotFoundError extends AuthError {
+    constructor() {
+        super("User not found.", 404);
+    }
+}
+
+export class LastAdminRemovalError extends AuthError {
+    constructor() {
+        super("Cannot remove ADMIN role from the last admin.", 409);
+    }
+}

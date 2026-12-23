@@ -9,6 +9,7 @@
   "scripts": {
     "start": "./migrate-and-start.sh",
     "dev": "dotenv -e config/env.LOCAL -e config/env.local.secrets -- prisma generate && dotenv -e config/env.LOCAL -e config/env.local.secrets -- env NODE_ENV=LOCAL PORT=8080 ts-node src/app.ts",
+    "dev:db": "dotenv -e config/env.LOCAL -e config/env.local.secrets -- prisma generate && dotenv -e config/env.LOCAL -e config/env.local.secrets -- npm run db:deploy && dotenv -e config/env.LOCAL -e config/env.local.secrets -- env NODE_ENV=LOCAL STORAGE_PROVIDER=postgres PORT=8080 ts-node src/app.ts",
     "build": "rimraf ./dist && ncc build src/app.ts -o ./dist",
     "test": "rm -rf coverage && npm run test:unit && npm run docker:up && npm run docker:wait && npm run test:ci && npm run docker:down && npm run merge",
     "test:unit": "jest && mv coverage/coverage-final.json coverage/coverage-unit.json",

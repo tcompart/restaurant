@@ -19,3 +19,10 @@ export type NewPendingUser = Pick<User, "name" | "emailEnc" | "emailHash">;
 export type AuthenticatedUser = Pick<User, "id" | "name" | "roles">;
 
 export type PendingUser = Pick<User, "id" | "name" | "roles" | "is_verified">;
+
+export interface ManagedUser {
+    id: string;
+    name: string;
+    email: string;
+    roles: UserRole[];
+}

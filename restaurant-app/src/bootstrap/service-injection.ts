@@ -6,8 +6,9 @@ import {
     ReservationRepository
 } from "../reservation/reservation.repository";
 import {AuthenticationRepository, DatabaseUserRepository, InMemoryAuthenticationRepository} from "../auth/auth.repository";
+import {AdminSetupStore} from "../auth/admin.setup";
 import {createKeyRingFromEnv, createSecurityCodec, SecurityCodec} from "../auth/encryption/security";
-import {isProduction} from "./environment";
+import {isProduction, usesPostgresStorage} from "./environment";
 import {PrismaClient} from "@prisma/client";
 import {createAuthPrismaClient, createPrismaClient} from "../prisma/client";
 import {Configuration, Default} from "../configuration/configuration";
@@ -20,6 +21,7 @@ const reservationRepository = new InMemoryReservationRepository()
 const inMemoryTableEventStore = new InMemoryEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
 const inMemoryAuthenticationRepository = new InMemoryAuthenticationRepository();
+const adminSetupStore = new AdminSetupStore();
 const MAILERSEND_FROM_EMAIL = "noreply@test-51ndgwveow5lzqx8.mlsender.net";
 let databaseUserRepository: DatabaseUserRepository | undefined;
 let securityCodec: SecurityCodec | undefined;
@@ -71,20 +73,24 @@ export async function closeDatabaseConnections(): Promise<void> {
 }
 
 export function getReservationRepository(): ReservationRepository {
-    return isProduction() ? getDatabaseRepositories().reservations : reservationRepository;
+    return usesPostgresStorage() ? getDatabaseRepositories().reservations : reservationRepository;
 }
 
 /** The table event store is the single source of truth for tables; read them through a TableView. */
 export function getTableEventStore(): EventStore {
-    return isProduction() ? getDatabaseRepositories().tableEvents : inMemoryTableEventStore;
+    return usesPostgresStorage() ? getDatabaseRepositories().tableEvents : inMemoryTableEventStore;
 }
 
 export function getReservationTaskRepository(): ReservationTaskRepository {
-    return isProduction() ? getDatabaseRepositories().tasks : inMemoryReservationTaskRepository;
+    return usesPostgresStorage() ? getDatabaseRepositories().tasks : inMemoryReservationTaskRepository;
 }
 
 export function getAuthRepository(): AuthenticationRepository {
-    return isProduction() ? getDatabaseUserRepository() : inMemoryAuthenticationRepository;
+    return usesPostgresStorage() ? getDatabaseUserRepository() : inMemoryAuthenticationRepository;
+}
+
+export function getAdminSetupStore(): AdminSetupStore {
+    return adminSetupStore;
 }
 
 export function getSecurityCodec(): SecurityCodec {
@@ -124,18 +130,29 @@ export function getVerificationDelivery(): VerificationDelivery {
     throw new Error(`Unknown EMAIL_PROVIDER: ${provider}`);
 }
 
+export function getAdminSetupPageUrl(): string {
+    const pageUrl = isProduction()
+        ? "https://app.nicoco.de/admin-setup/"
+        : process.env.ADMIN_SETUP_PAGE_URL?.trim() || "http://localhost:3000/admin-setup/";
+    return validatedPageUrl(pageUrl, "ADMIN_SETUP_PAGE_URL").toString();
+}
+
 function verificationPageUrl(pageUrl: string): URL {
+    return validatedPageUrl(pageUrl, "VERIFICATION_PAGE_URL");
+}
+
+function validatedPageUrl(pageUrl: string, envName: string): URL {
     let url: URL;
     try {
         url = new URL(pageUrl);
     } catch {
-        throw new Error("VERIFICATION_PAGE_URL must be an absolute URL");
+        throw new Error(`${envName} must be an absolute URL`);
     }
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) {
-        throw new Error("VERIFICATION_PAGE_URL must be an HTTP(S) URL without credentials or a fragment");
+        throw new Error(`${envName} must be an HTTP(S) URL without credentials or a fragment`);
     }
     if (url.protocol === "http:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
-        throw new Error("VERIFICATION_PAGE_URL must use HTTPS except on localhost");
+        throw new Error(`${envName} must use HTTPS except on localhost`);
     }
     return url;
 }

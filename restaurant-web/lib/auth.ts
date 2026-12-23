@@ -1,6 +1,7 @@
 import {InvalidFormDataError} from "./form-data.ts";
 
 export type AuthUser = {id: string; name: string; roles: string[]};
+export type ManagedUser = {id: string; name: string; email: string; roles: string[]};
 export type AuthResult = {token: string; user: AuthUser};
 
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ??
@@ -23,6 +24,10 @@ function isUser(value: unknown): value is AuthUser {
   return isRecord(value) && typeof value.id === "string" &&
     typeof value.name === "string" && Array.isArray(value.roles) &&
     value.roles.every(role => typeof role === "string");
+}
+
+function isManagedUser(value: unknown): value is ManagedUser {
+  return isUser(value) && typeof (value as Record<string, unknown>).email === "string";
 }
 
 async function request(path: string, init: RequestInit): Promise<unknown> {
@@ -76,12 +81,58 @@ export async function verifySession(token: string): Promise<AuthUser> {
   return result.user;
 }
 
+export async function registerInitialAdmin(setupToken: string, name: string, email: string): Promise<void> {
+  const result = await request("/auth/admin/setup/register", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({setupToken, name, email})
+  });
+  if (!isRecord(result) || !isRecord(result.user) || typeof result.user.id !== "string") {
+    throw new Error("Ungültige Antwort vom Authentifizierungsdienst.");
+  }
+}
+
+export async function promoteInitialAdmin(setupToken: string, email: string, password: string): Promise<AuthResult> {
+  return authResult(await request("/auth/admin/setup/promote", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({setupToken, email, password})
+  }));
+}
+
+export async function listUsers(token: string): Promise<ManagedUser[]> {
+  const result = await request("/admin/users", {
+    method: "GET",
+    headers: {Authorization: `Bearer ${token}`}
+  });
+  if (!isRecord(result) || !Array.isArray(result.users) || !result.users.every(isManagedUser)) {
+    throw new Error("Ungültige Antwort vom Authentifizierungsdienst.");
+  }
+  return result.users;
+}
+
+export async function updateUserRoles(token: string, userId: string, roles: string[]): Promise<ManagedUser> {
+  const result = await request(`/admin/users/${encodeURIComponent(userId)}/roles`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({roles})
+  });
+  if (!isRecord(result) || !isManagedUser(result.user)) {
+    throw new Error("Ungültige Antwort vom Authentifizierungsdienst.");
+  }
+  return result.user;
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof InvalidFormDataError) return error.message;
   if (error instanceof AuthRequestError) {
     switch (error.status) {
       case 400: return "Bitte überprüfe deine Angaben.";
       case 401: return "Die Zugangsdaten oder der Bestätigungscode sind ungültig oder abgelaufen.";
+      case 403: return "Du hast keine Berechtigung für diese Aktion.";
       case 409: return "Für diese Kontaktdaten besteht bereits ein Konto.";
       case 503: return "Die Registrierung ist derzeit nicht verfügbar.";
     }
