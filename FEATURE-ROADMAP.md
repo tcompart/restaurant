@@ -44,8 +44,8 @@ Ziel dieser Phase ist es, den Tischreservierungs- und Platzierungsprozess vollst
 
 - Derzeit ist nicht bekannt, wo die Tische im Gastraum stehen. Deshalb können momentan beliebige freie Tische kombiniert werden, auch wenn sie nicht nebeneinanderstehen.
 - Erst mit dem Raumplan erhalten Tische eine Position (und Zone). Darauf aufbauend wird festgelegt, welche Tische benachbart und kombinierbar sind.
-- Die Allokation berücksichtigt dann nur noch Kombinationen aus zusammenhängenden Tischen (z. B. Tisch 3 + 4 + 5) und bevorzugt die kleinste passende Kombination.
-- Falls Kombinationen später unabhängig von einer Reservierung bestehen sollen (z. B. eine Tischgruppe bleibt für mehrere Reservierungen eines Abends aufgebaut), wird die Kombination als eigenes Ereignis erfasst (zusammengestellt/aufgelöst).
+- Die Allokation berücksichtigt dann nur noch bestätigte, gültige Kombinationen aus zusammenhängenden Tischen (z. B. Tisch 3 + 4 + 5) und bevorzugt die kleinste passende Kombination.
+- Bestätigte Kombinationsmöglichkeiten gehören zum Layout. Sie beschreiben, welche Tische kombiniert werden dürfen; sie sind nicht mit dem tatsächlichen Zusammenstellen für eine konkrete Reservierung gleichzusetzen.
 
 #### 1.2.4 Tisch-Historie als Event-Stream
 
@@ -73,7 +73,7 @@ Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Da
 
 - Werden Tische zusammengestellt oder wieder getrennt, hält die Historie das je beteiligtem Tisch als Änderung seines Aufbaustatus fest.
 - Beispiel Auflösung: Ein Teil der Tische bleibt aufgebaut, die übrigen werden weggeräumt.
-- Später kann die Kombination selbst als eigenes Ereignis erfasst werden (zusammengestellt/aufgelöst); für den Start ist das nicht nötig.
+- Die bestätigte Kombinationsmöglichkeit wird künftig im Layout historisiert. Ob auch das tatsächliche Zusammenstellen und Auflösen als eigenes Ereignis erfasst wird, ist gesondert zu entscheiden.
 
 #### Das Grundproblem: Feste 4er-Tische vs. Realität
 
@@ -135,11 +135,49 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 #### Fachliche Regeln für Raumplan und Tischkombinationen
 
 - **Physische Eigenschaften sind unveränderlich:** Form, Kapazitäten, Breite, Tiefe und Höhe eines Tisches werden beim Anlegen festgelegt. Bestehende Tische erhalten für die neuen Maße Standardwerte je Form.
-- **Position ist veränderlich:** Tische werden verschoben und gedreht. Zone, Position und Drehung werden als Ereignis in der Tisch-Historie festgehalten. Positionen werden in Zentimetern im Raum gespeichert, nicht in Pixeln.
+- **Position ist veränderlich:** Tische werden im Layout einer Zone zugeordnet, verschoben und gedreht. Änderungen an Platzierungen und bestätigten Kombinationsmöglichkeiten gehören zur Layout-Historie, nicht zur Tisch- oder Zonenhistorie. Positionen werden in Zentimetern gespeichert, nicht in Pixeln.
 - **Zonen** (z. B. Innenraum, Terrasse) sind eigene Objekte mit eigener Historie, zunächst als Rechtecke.
-- **Kombinierbarkeit:** Nur eckige Tische sind kombinierbar, runde nicht. Kombinierte Tische müssen die gleiche Höhe haben. Der Editor schlägt benachbarte Tische als Kombination vor; kombinierbar sind nur die vom Betreiber bestätigten Kombinationen.
-- **Kapazität einer Kombination:** Sie ist nicht die Summe der Einzelkapazitäten, weil an den zusammengeschobenen Kanten Stühle wegfallen. Jede Kombination hat deshalb eine eigene Kapazität; der Editor schlägt einen Wert vor, der Betreiber bestätigt ihn.
+- **Kombinierbarkeit:** Nur quadratische und rechteckige Tische gleicher Höhe sind kombinierbar; runde, nicht näher bestimmte und Gemeinschaftstische sind ausgeschlossen. Der Editor schlägt benachbarte Tische als Kombination vor; kombinierbar sind nur die vom Betreiber bestätigten Kombinationen.
+- **Kapazität einer Kombination:** Sie wird gesondert festgelegt und darf die Summe der Einzelkapazitäten nicht überschreiten. An zusammengeschobenen Kanten können Stühle wegfallen. Der Editor schlägt einen Wert vor, der Betreiber bestätigt ihn.
+- **Gültigkeit:** Eine bestätigte Kombination kann durch spätere Änderungen ungültig werden, etwa wenn ein Tisch verschoben oder deaktiviert wird. Sie bleibt erkennbar, wird aber nach der Umstellung der Allokation nicht gebucht. Änderungen werden nicht allein wegen der Kombination blockiert; bestehende Reservierungen sind gesondert zu berücksichtigen.
 - **Bis dahin:** Die Allokation kombiniert derzeit beliebige freie Tische und rechnet mit der Summe ihrer Kapazitäten. Beides wird mit dem Raumplan durch die bestätigten Kombinationen ersetzt.
+
+#### Raumplan: Architektur und weitere Ausarbeitung
+
+**Abgestimmte Richtung:**
+
+- **Getrennte Verantwortlichkeiten:** Die Tisch-Historie beschreibt den physischen Tisch und seinen Zustand, die Zonenhistorie die Zone und ihre Eigenschaften. Ein eigener Layout-Event-Stream beschreibt, welche Tische in welchen Zonen stehen, ihre Positionen und Drehungen sowie bestätigte Kombinationsmöglichkeiten. Tische und Zonen werden über ihre stabilen IDs referenziert.
+- **Anschluss an den bestehenden Ansatz:** Tisch- und Zonenhistorie bleiben bestehen. Auf `feat/floor-plan` sind Zonen, der Layout-Stream mit Platzierungen und das Floorplan-Read-Model umgesetzt (siehe „Stand der Umsetzung“ weiter unten). Zeitlich geplante Layouts mit Prioritäten sind noch nicht implementiert.
+- **Modulstruktur (vier Teile):**
+  - `src/table/` (`Table` / `TableHistory`): der physische Tisch als Möbelstück, ohne Position.
+  - `src/zone/` (`Zone` / `ZoneHistory`, `ZoneService`, `GET/POST /zones`, `PATCH /zones/:zoneId`): reine Zonenverwaltung, ohne Abhängigkeit von Tisch oder Layout. `zone.ts` enthält nur `Zone`.
+  - `src/layout/` (`Layout` / `LayoutHistory`, `LayoutService`, `TablePlacement`): ein benanntes Layout mit `activeFrom` / `activeUntil` und seinen Platzierungen. Platzierungen werden als `TABLE_PLACED` / `TABLE_UNPLACED` in der Layout-Historie festgehalten; `updatePlacements` ändert mehrere Platzierungen atomar unter `withLockedLayouts`. Die Ereignis-, Repository- und View-Dateien liegen wie bei den Zonen in `src/layout/history/`.
+  - `src/floorplan/` (`FloorplanService`, `GET /floorplan[?layoutId=]`): reine Lese- bzw. Abfrageschicht, die das aktive oder gewählte Layout mit Zonen, Platzierungen und `unplacedTables` zum Raumplan zusammensetzt.
+- **Zonenfarben:** Eine Farbe wird bereits bei der Zonenverwaltung als Zoneneigenschaft vorgesehen; Änderungen gehören in die Zonenhistorie. Ihre Darstellung im SVG-Raumplan folgt mit dem Frontend; Farbformat und Änderungsverhalten werden im API-Vertrag festgelegt.
+- **Layout und Projektion:** Ein Layout verbindet Zonen und Tische und wird über `GET /floorplan` sichtbar; mit dem optionalen Parameter `?layoutId=` lässt sich ein bestimmtes Layout wählen. Ein Tisch darf innerhalb eines Layouts höchstens einmal platziert sein. Diese Regel wird derzeit beim Replay in `LayoutViewService` durchgesetzt: `TABLE_PLACED` ersetzt eine vorhandene Platzierung desselben Tisches, `TABLE_UNPLACED` entfernt sie. Wird später eine persistente Projektion `table_placements` ergänzt, sichert zusätzlich `UNIQUE (layout_id, table_id)` die Regel ab. Bis dahin werden die Platzierungen im Speicher aus der Layout-Historie abgeleitet. Die Historie muss rekonstruierbar bleiben; ein bloßes Überschreiben des letzten Projektionsstands genügt für historische Abfragen nicht.
+- **Auswahl des aktiven Layouts:** Ohne `layoutId` zeigt `GET /floorplan` das Layout, das zum aktuellen Zeitpunkt gilt: Es muss aktiv sein (`isActive`), und der Zeitpunkt muss im halboffenen Zeitraum `[activeFrom, activeUntil)` liegen. Treffen mehrere Layouts zu, gewinnt das mit dem spätesten `activeFrom`, bei Gleichstand die höchste `id`. Gibt es kein passendes Layout, bleiben die Zonen ohne Tische und alle Tische stehen in `unplacedTables`. Prioritäten und wiederverwendbare Einplanungen (`LayoutSchedule`) sowie eine Abfrage zu einem Zeitpunkt (`?at=`) sind ein späterer Schritt.
+- **Geometrie und API:** `width`, `depth`, `height`, `x` und `y` tragen keine Einheit im Namen; Maße und Positionen sind in Zentimetern im OpenAPI-Vertrag dokumentiert. `x` und `y` bezeichnen die obere linke Ecke des Tisches nach der Drehung, in Zentimetern und relativ zur Zone; erlaubt sind `0 | 90 | 180 | 270`. Feldnamen tragen kein `Cm`-Suffix. Ein Tisch muss vollständig in seiner Zone liegen. Überlappungen werden im Backend abgelehnt, berührende Kanten sind erlaubt. Runde Tische haben gleiche Breite und Tiefe.
+- **Änderungen:** Mehrere Positionen sollen atomar mit gemeinsamer Begründung geändert und anhand ihres Endzustands geprüft werden, damit etwa zwei Tische ihre Plätze tauschen können. Prüfungen und Speicherung müssen auch bei gleichzeitigen Änderungen konsistent bleiben: Die Eindeutigkeit von Layout und Tisch allein verhindert keine Überlappung zweier verschiedener Tische.
+- **Zugriff und Bestand:** Zonenverwaltung und Raumplan-API sind `STAFF` und `ADMIN` vorbehalten. Bestehende Tische bleiben zunächst ohne Platzierung; es wird keine Standardzone angelegt. Maße für neue Tische müssen angebbar sein; formabhängige Standardmaße für bestehende Tische sind vor dem Produktiveinsatz fachlich zu prüfen.
+
+**Stand der Umsetzung auf `feat/floor-plan`:**
+
+- **Erledigt:**
+  - Zonen: Event Store, View, Service und Routen (`GET/POST /zones`, `PATCH /zones/:zoneId`).
+  - Layout: Event Store, View und Service mit `activeFrom` / `activeUntil`, dazu `TABLE_PLACED` / `TABLE_UNPLACED` und das atomare `updatePlacements` (einschließlich `placeTable` / `unplaceTable`). Noch ohne HTTP-Routen.
+  - Floorplan: Read-Model in `src/floorplan/` und `GET /floorplan[?layoutId=]`.
+  - `openapi/floorplan.yaml` ist auf `/floorplan` und `TablePlacement` aktualisiert.
+  - Die Unit-Tests sind grün. Der schlanke Durchstich enthält noch keine Tischmaße und keine Kollisionsprüfung.
+- **Als Nächstes (HTTP-Durchstich abschließen):** HTTP-Routen für Layouts und Platzierungen (`GET /layouts`, `POST /layouts`, `PATCH /layouts/:layoutId`, `PATCH /layouts/:layoutId/placements`) samt OpenAPI und Cucumber-BDDs. Die `@planned`-Kennzeichnung der Floorplan-Szenarien wird entfernt, sobald der Lauf mit PostgreSQL/Docker bestätigt ist.
+- **Nach dem Durchstich:** Tischmaße (`width`, `depth`, `height`) sowie Prüfung der Zonengrenzen und Überlappungen (AABB). Danach bestätigte Kombinationen (`COMBINATION_CONFIRMED` / `COMBINATION_REMOVED` in `LayoutHistory`) mit `isValid`. Anschließend die SVG-Ansicht im Frontend (Schritt 3) und der Editor (Schritt 4). Später Prioritäten und Einplanungen (`?at=`).
+
+**Vor der jeweiligen Umsetzung noch zu klären:**
+
+- **Zeitliche Planung:** Künftige und vorübergehende Aufstellungen sowie eine Abfrage zu einem Zeitpunkt sind gewünschte Ausbaurichtungen. Gültigkeitsintervalle, historische Korrekturen und die Frage, ob frühere Wissensstände abgefragt werden müssen, sind noch festzulegen. Prioritäten und Overlays sind Ideen, keine Voraussetzung für das erste Layout.
+- **Reservierungen:** Regeln für Verschieben, Deaktivieren und Layoutwechsel bei laufenden oder zukünftigen Reservierungen festlegen, einschließlich Reservierungen über einen Layoutwechsel hinweg. Die bestehende Sperre für Deaktivierung und Zustandswechsel bleibt bis zu einer bewussten Änderung erhalten; eine Positionsänderung gibt es bisher nicht.
+- **Geometrie von Kombinationen:** Nachbarschaft, erforderliche Kantenüberdeckung und mögliche Abstands- bzw. Bewegungspuffer fachlich bestimmen. Ein Abstand von 30 cm ist lediglich ein Vorschlag. Ebenfalls klären, wie Zonengrößenänderungen und Deaktivierungen mit bestehenden und künftigen Layouts zusammenspielen.
+- **Konsistenz und Historie:** Transaktions- und Sperrkonzept für Layout-, Tisch- und Zonenänderungen einschließlich paralleler Reservierungen ausarbeiten. Festlegen, wie historische Layouts bei späteren Änderungen und beim Deaktivieren eines Tisches erhalten bleiben und ob Reservierungen zusätzlich Namen oder Bezeichnungen als Snapshot benötigen.
+- **Später:** Zeitliche Sonderaufstellungen; deren genaues Datenmodell und ihr Umfang sind noch offen.
 
 #### Frontend
 
@@ -156,7 +194,7 @@ Die Schritte werden einzeln ausgeliefert, jeweils mit einem BDD-Szenario als Sys
    - **Erreicht:** Eine neue Reservierung ist unbestätigt (`PENDING`) und durchläuft dann bestätigt (`CONFIRMED`), platziert (`SEATED`) und abgeschlossen (`COMPLETED`); storniert (`CANCELLED`) ist aus unbestätigt und bestätigt möglich, nicht erschienen (`NO_SHOW`) aus bestätigt. Andere Übergänge werden abgelehnt (`409`). Unbestätigte, bestätigte und platzierte Reservierungen belegen ihren Tisch; die übrigen geben ihn sofort frei, ohne Reinigungspuffer. Die Belegung schließt das Ende der Sitzdauer ein: Bei 100 Minuten ist ein Tisch nach einer Reservierung um 12:00 auch um 13:40 noch belegt und erst danach wieder frei, damit sich zwei Belegungen nie berühren. Verfügbarkeit, Kalender, Buchung, Deaktivierung, Wechsel zum Gemeinschaftstisch und Aufgaben berücksichtigen nur belegende Reservierungen. Reservierungen, die zum Prüfzeitpunkt noch laufen, blockieren die Deaktivierung und den Wechsel zum Gemeinschaftstisch ebenso wie künftige. Bestehende Reservierungen wurden als bestätigt übernommen. Neue Endpunkte: `GET /reservations/{id}` und `PATCH /reservations/{id}/status`; `POST /reservations` liefert ID und Status der neuen Reservierung.
    - **Offen:** Unbestätigte Reservierungen verfallen noch nicht automatisch. Die Bestätigung durch den Gast (Link in der E-Mail) folgt mit der Bestätigung per E-Mail. Offene Aufgaben einer stornierten Reservierung bleiben bestehen. `GET /reservations` listet nur belegende Reservierungen; stornierte werden für das Dashboard gesondert abrufbar.
    - **Bewusst später:** Eine platzierte Reservierung (`SEATED`) belegt ihren Tisch nur für die geplante Sitzdauer, nicht bis zum Abschluss. Bleiben Gäste länger, gilt der Tisch danach als frei und kann erneut gebucht werden. Die tatsächliche Belegung kommt mit der Live-Auslastung (1.3 C) und dem Dashboard.
-2. **Raumplan im Backend:** Zonen, Maße, Position, Kombinationen und `GET /zones/layout`.
+2. **Raumplan im Backend:** Zonen, Maße, Layout mit Positionen und Kombinationen sowie `GET /floorplan` (optional mit `?layoutId=`). Der aktuelle Stand steht unter „Stand der Umsetzung auf `feat/floor-plan`“ in 1.3. Zunächst Zonen und deren Historie, dann Layout und Platzierung, danach bestätigte Kombinationen schrittweise ergänzen. Jeder Baustein beginnt mit einem BDD-Szenario; während der Entwicklung können Szenarien mit `@planned` gekennzeichnet werden. Die zeitliche Planung und weitere offene Regeln werden wie oben beschrieben konkretisiert.
 3. **Frontend-Grundgerüst** mit eigener Pipeline und einem Raumplan, der zunächst nur anzeigt.
 4. **Raumplan-Editor:** Tische verschieben, Kombinationen bestätigen. Die Allokation nutzt danach nur noch bestätigte Kombinationen.
    Ideen für das Dashboard (Schritt 5):
@@ -168,6 +206,8 @@ Die Schritte werden einzeln ausgeliefert, jeweils mit einem BDD-Szenario als Sys
 ### 1.4 Technische Anforderungen & Datenmodell
 
 #### Entitäten & Schemavorschlag
+
+Die folgende ursprüngliche Ideenskizze ist **kein verbindliches oder aktuelles Datenbankschema**. Insbesondere gehören Zonenzuordnung, Positionen und bestätigte Kombinationsmöglichkeiten zum Layout; für die Umsetzung gelten die Architekturentscheidungen aus 1.3 und das Prisma-Schema.
 
 ```sql
 -- Einzelner physikalischer Tisch
@@ -219,7 +259,9 @@ CREATE TABLE reservation_tables (
 
 #### API-Endpunkte
 
-- `GET /api/v1/zones/layout` – Liefert den Raumplan inklusive Tischkoordinaten und Kombinationsmöglichkeiten.
+- `GET /api/v1/floorplan` (optional `?layoutId=`) – Liefert den Raumplan inklusive Tischkoordinaten und Kombinationsmöglichkeiten. Ohne `layoutId` wird das aktuell gültige Layout verwendet.
+- `GET /api/v1/zones`, `POST /api/v1/zones`, `PATCH /api/v1/zones/{zoneId}` – Zonen auflisten, anlegen und ändern.
+- Geplant: `GET /api/v1/layouts`, `POST /api/v1/layouts`, `PATCH /api/v1/layouts/{layoutId}`, `PATCH /api/v1/layouts/{layoutId}/placements` – Layouts auflisten, anlegen und ändern sowie Tische im Layout platzieren, verschieben und entfernen.
 - `GET /api/v1/reservations/availability?at=...&quantity=...` – Ermittelt freie Slots. Berücksichtigt:
   - Einzeltische mit passender Kapazität (`capacity_min ≤ N ≤ capacity_max`).
   - Kombinierbare Tischcluster bei größeren Gruppen.
@@ -294,11 +336,11 @@ Dieser Abschnitt gilt phasenübergreifend: Jedes Feature muss im produktiven Bet
 - Die App läuft vorerst privat ohne öffentliche IP und ist nur über das private Netz (Flycast) erreichbar.
 - Es läuft genau eine Instanz; gleichzeitige Anfragen sind pro Instanz begrenzt, damit die Datenbank nicht überlastet wird.
 - Die Migrationen werden beim Start des Containers angewendet.
+- **Backups:** Ein GitHub-Workflow ist für regelmäßige Datenbank-Dumps sowie vor Migration und Deployment eingerichtet; ein monatlicher Wiederherstellungstest ist vorgesehen.
 
 ### Nächste Schritte
 
 - **Automatisches Deployment von `main`:** Nach erfolgreichen Tests baut die Pipeline das Image und rollt es aus. Das Image wird in einer Registry abgelegt, damit es auch für andere Plattformen bereitsteht.
-- **Backups:** Zusätzlich zu den Snapshots der Plattform regelmäßige Datenbank-Dumps an einem anderen Ort; die Wiederherstellung wird erprobt. Die Tisch-Historie ist die einzige Quelle für den Tischzustand und darf nicht verloren gehen.
 - **Migrationen als eigener Deploy-Schritt:** Schlägt eine Migration fehl, wird nicht ausgerollt und die bisherige Version läuft weiter. Zugleich verkürzt sich der Start von rund 20 auf wenige Sekunden.
 - **Kosten senken:** Auch die Datenbank fährt bei Leerlauf herunter.
 
