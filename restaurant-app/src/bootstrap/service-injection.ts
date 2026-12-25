@@ -1,4 +1,9 @@
 import {DatabaseEventRepository, EventStore, InMemoryEventStore} from "../table/history/event.repository";
+import {
+    DatabaseZoneEventRepository,
+    InMemoryZoneEventStore,
+    ZoneEventStore
+} from "../zone/history/zone.event.repository";
 import {DatabaseReservationTaskRepository, InMemoryReservationTaskRepository, ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
 import {
     DatabaseReservationRepository,
@@ -19,6 +24,7 @@ import {VerificationDeliveryUnavailableError} from "../auth/auth.errors";
 
 const reservationRepository = new InMemoryReservationRepository()
 const inMemoryTableEventStore = new InMemoryEventStore();
+const inMemoryZoneEventStore = new InMemoryZoneEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
 const inMemoryAuthenticationRepository = new InMemoryAuthenticationRepository();
 const adminSetupStore = new AdminSetupStore();
@@ -30,6 +36,7 @@ type DatabaseRepositories = {
     prisma: PrismaClient;
     reservations: DatabaseReservationRepository;
     tableEvents: DatabaseEventRepository;
+    zoneEvents: DatabaseZoneEventRepository;
     tasks: DatabaseReservationTaskRepository;
 };
 
@@ -44,6 +51,7 @@ function getDatabaseRepositories(): DatabaseRepositories {
             prisma,
             reservations: new DatabaseReservationRepository(prisma),
             tableEvents: new DatabaseEventRepository(prisma),
+            zoneEvents: new DatabaseZoneEventRepository(prisma),
             tasks: new DatabaseReservationTaskRepository(prisma)
         };
     }
@@ -79,6 +87,10 @@ export function getReservationRepository(): ReservationRepository {
 /** The table event store is the single source of truth for tables; read them through a TableView. */
 export function getTableEventStore(): EventStore {
     return usesPostgresStorage() ? getDatabaseRepositories().tableEvents : inMemoryTableEventStore;
+}
+
+export function getZoneEventStore(): ZoneEventStore {
+    return usesPostgresStorage() ? getDatabaseRepositories().zoneEvents : inMemoryZoneEventStore;
 }
 
 export function getReservationTaskRepository(): ReservationTaskRepository {
