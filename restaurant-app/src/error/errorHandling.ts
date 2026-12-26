@@ -131,6 +131,20 @@ export class ZoneChangeBlockedError extends BaseError {
     name: string;
 }
 
+export class LayoutNotFoundError extends BaseError {
+    constructor(layoutId: string) {
+        super(`Layout ${layoutId} not found`);
+        this.name = "LayoutNotFoundError";
+    }
+}
+
+export class LayoutConcurrencyError extends BaseError {
+    constructor(layoutId: string) {
+        super(`Layout ${layoutId} was changed concurrently, please retry`);
+        this.name = "LayoutConcurrencyError";
+    }
+}
+
 type ErrorResponse = [errorType: abstract new (...args: never[]) => Error, status: number, message: string];
 
 const ERROR_RESPONSES: ReadonlyArray<ErrorResponse> = [
@@ -138,11 +152,13 @@ const ERROR_RESPONSES: ReadonlyArray<ErrorResponse> = [
     [ForbiddenError, 403, 'Forbidden.'],
     [ReservationNotFoundError, 404, 'Reservation not found.'],
     [ZoneNotFoundError, 404, 'Zone not found.'],
+    [LayoutNotFoundError, 404, 'Layout not found.'],
     [TooManyReservationError, 409, 'Too many reservations. Conflict.'],
     [ReservationStatusChangeError, 409, 'Reservation status cannot be changed this way.'],
     [TableConcurrencyError, 409, 'Table was changed concurrently. Please retry.'],
     [TableChangeBlockedError, 409, 'Table change is blocked by future reservations.'],
     [ZoneConcurrencyError, 409, 'Zone was changed concurrently. Please retry.'],
+    [LayoutConcurrencyError, 409, 'Layout was changed concurrently. Please retry.'],
     [ZoneChangeBlockedError, 409, 'Zone change is blocked by current floor plan state.']
 ];
 

@@ -4,6 +4,11 @@ import {
     InMemoryZoneEventStore,
     ZoneEventStore
 } from "../zone/history/zone.event.repository";
+import {
+    DatabaseLayoutEventRepository,
+    InMemoryLayoutEventStore,
+    LayoutEventStore
+} from "../layout/history/layout.event.repository";
 import {DatabaseReservationTaskRepository, InMemoryReservationTaskRepository, ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
 import {
     DatabaseReservationRepository,
@@ -25,6 +30,7 @@ import {VerificationDeliveryUnavailableError} from "../auth/auth.errors";
 const reservationRepository = new InMemoryReservationRepository()
 const inMemoryTableEventStore = new InMemoryEventStore();
 const inMemoryZoneEventStore = new InMemoryZoneEventStore();
+const inMemoryLayoutEventStore = new InMemoryLayoutEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
 const inMemoryAuthenticationRepository = new InMemoryAuthenticationRepository();
 const adminSetupStore = new AdminSetupStore();
@@ -37,6 +43,7 @@ type DatabaseRepositories = {
     reservations: DatabaseReservationRepository;
     tableEvents: DatabaseEventRepository;
     zoneEvents: DatabaseZoneEventRepository;
+    layoutEvents: DatabaseLayoutEventRepository;
     tasks: DatabaseReservationTaskRepository;
 };
 
@@ -52,6 +59,7 @@ function getDatabaseRepositories(): DatabaseRepositories {
             reservations: new DatabaseReservationRepository(prisma),
             tableEvents: new DatabaseEventRepository(prisma),
             zoneEvents: new DatabaseZoneEventRepository(prisma),
+            layoutEvents: new DatabaseLayoutEventRepository(prisma),
             tasks: new DatabaseReservationTaskRepository(prisma)
         };
     }
@@ -91,6 +99,10 @@ export function getTableEventStore(): EventStore {
 
 export function getZoneEventStore(): ZoneEventStore {
     return usesPostgresStorage() ? getDatabaseRepositories().zoneEvents : inMemoryZoneEventStore;
+}
+
+export function getLayoutEventStore(): LayoutEventStore {
+    return usesPostgresStorage() ? getDatabaseRepositories().layoutEvents : inMemoryLayoutEventStore;
 }
 
 export function getReservationTaskRepository(): ReservationTaskRepository {
