@@ -139,6 +139,74 @@ model TableHistory {
   @@schema("public")
 }
 
+model Zone {
+  id      String        @id @default(uuid())
+  history ZoneHistory[]
+
+  @@schema("public")
+}
+
+enum ZoneHistoryEvent {
+  ZONE_CREATED
+  ZONE_RENAMED
+  ZONE_RESIZED
+  ZONE_ACTIVATED
+  ZONE_DEACTIVATED
+
+  @@schema("public")
+}
+
+model ZoneHistory {
+  id         String           @id @default(uuid())
+  eventType  ZoneHistoryEvent
+  zoneId     String
+  version    Int
+  createdAt  DateTime         @default(now())
+  createdBy  String           @db.VarChar(255)
+  occurredAt DateTime
+  reason     String?          @db.VarChar(255)
+  payload    Json
+  zone       Zone             @relation(fields: [zoneId], references: [id], onDelete: Restrict)
+
+  @@unique([zoneId, version])
+  @@schema("public")
+}
+
+model Layout {
+  id      String          @id @default(uuid())
+  history LayoutHistory[]
+
+  @@schema("public")
+}
+
+enum LayoutHistoryEvent {
+  LAYOUT_CREATED
+  LAYOUT_RENAMED
+  LAYOUT_RESIZED
+  LAYOUT_ACTIVATED
+  LAYOUT_DEACTIVATED
+  TABLE_PLACED
+  TABLE_UNPLACED
+
+  @@schema("public")
+}
+
+model LayoutHistory {
+  id         String             @id @default(uuid())
+  eventType  LayoutHistoryEvent
+  layoutId   String
+  version    Int
+  createdAt  DateTime           @default(now())
+  createdBy  String             @db.VarChar(255)
+  occurredAt DateTime
+  reason     String?            @db.VarChar(255)
+  payload    Json
+  layout     Layout             @relation(fields: [layoutId], references: [id], onDelete: Restrict)
+
+  @@unique([layoutId, version])
+  @@schema("public")
+}
+
 enum UserRole {
   USER
   STAFF
