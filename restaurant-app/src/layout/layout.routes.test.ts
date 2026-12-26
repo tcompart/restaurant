@@ -23,7 +23,7 @@ import {createResponse, sentJson} from "../http/http.test.fixture";
 type RequestParts = { params?: Record<string, unknown>; body?: unknown; user?: { id: string } };
 
 function createRequest(parts: RequestParts = {}): Request {
-    return {params: {}, ...parts} as unknown as Request;
+    return {params: {}, user: {id: "staff-1"}, ...parts} as unknown as Request;
 }
 
 describe("layout routes", () => {
@@ -128,18 +128,35 @@ describe("layout routes", () => {
             expect(events[0]).toMatchObject({eventType: "LAYOUT_CREATED", createdBy: "staff-7"});
         });
 
-        test("creates a layout without activeUntil and with isActive false, using system without user", async () => {
+        test("creates a layout without activeUntil and with isActive false", async () => {
             const res = createResponse();
 
             await createLayoutRoute()(createRequest({
-                body: {name: "Silvester", activeFrom, activeUntil: null, isActive: false}
+                body: {name: "Silvester", activeFrom, activeUntil: null, isActive: false},
+                user: {id: "staff-7"}
             }), res);
 
             expect(res.status).toHaveBeenCalledWith(201);
             const {layout} = sentJson(res);
             expect(layout).toMatchObject({name: "Silvester", isActive: false});
             expect(layout.activeUntil).toBeUndefined();
-            expect((await layoutStore.getEventsById(layout.id))[0].createdBy).toBe("system");
+            expect((await layoutStore.getEventsById(layout.id))[0].createdBy).toBe("staff-7");
+        });
+
+
+        test.each([
+            undefined,
+            {id: ""},
+            {id: "   "}
+        ])("responds with 401 when the authenticated user id is %o", async user => {
+            const res = createResponse();
+
+            await createLayoutRoute()(createRequest({
+                body: {name: "Wochenende", activeFrom, activeUntil}, user}), res);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(sentJson(res)).toEqual({message: "Unauthorized"});
+            expect(await layoutStore.getEvents()).toEqual([]);
         });
 
         test.each([
@@ -188,6 +205,23 @@ describe("layout routes", () => {
             const events = await layoutStore.getEventsById(layout.id);
             expect(events.map(event => event.eventType)).toEqual(["LAYOUT_CREATED", "LAYOUT_RENAMED", "LAYOUT_DEACTIVATED"]);
             expect(events.slice(1).every(event => event.createdBy === "staff-8" && event.reason === "Umbau")).toBe(true);
+        });
+
+
+        test.each([
+            undefined,
+            {id: ""},
+            {id: "   "}
+        ])("responds with 401 when the authenticated user id is %o", async user => {
+            const res = createResponse();
+
+            await updateLayoutRoute()(createRequest({
+                params: {layoutId: "layout-1"},
+                body: {name: "Silvester", isActive: false, reason: "Umbau"}, user}), res);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(sentJson(res)).toEqual({message: "Unauthorized"});
+            expect(await layoutStore.getEvents()).toEqual([]);
         });
 
         test.each([
@@ -244,7 +278,7 @@ describe("layout routes", () => {
         async function seedTargets() {
             const zoneService = new ZoneService(zoneStore, new ZoneViewService(zoneStore));
             const tableService = new TableService(tableStore, new TableViewService(tableStore));
-            const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600});
+            const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
             const table = await tableService.createTable(new TableDto({name: "T1", shape: "square", minCapacity: 2, maxCapacity: 4}));
             return {zone, table};
         }
@@ -269,12 +303,30 @@ describe("layout routes", () => {
             const removeRes = createResponse();
             await updatePlacementsRoute()(createRequest({
                 params: {layoutId: layout.id},
-                body: {placements: [{tableId: table.id, placement: null}], reason: "Entfernen"}
+                body: {placements: [{tableId: table.id, placement: null}], reason: "Entfernen"},
+                user: {id: "staff-9"}
             }), removeRes);
 
             expect(removeRes.status).toHaveBeenCalledWith(200);
             expect(sentJson(removeRes).layout.placements).toEqual([]);
-            expect((await layoutStore.getEventsById(layout.id))[2]).toMatchObject({eventType: "TABLE_UNPLACED", createdBy: "system"});
+            expect((await layoutStore.getEventsById(layout.id))[2]).toMatchObject({eventType: "TABLE_UNPLACED", createdBy: "staff-9"});
+        });
+
+
+        test.each([
+            undefined,
+            {id: ""},
+            {id: "   "}
+        ])("responds with 401 when the authenticated user id is %o", async user => {
+            const res = createResponse();
+
+            await updatePlacementsRoute()(createRequest({
+                params: {layoutId: "layout-1"},
+                body: {placements: [{tableId: "table-1", placement: null}], reason: "Entfernen"}, user}), res);
+
+            expect(res.status).toHaveBeenCalledWith(401);
+            expect(sentJson(res)).toEqual({message: "Unauthorized"});
+            expect(await layoutStore.getEvents()).toEqual([]);
         });
 
         test.each([

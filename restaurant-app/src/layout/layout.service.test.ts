@@ -43,7 +43,7 @@ describe("LayoutService", () => {
     it("creates a layout without activeUntil and with explicit isActive false", async () => {
         const {layoutService} = createService();
 
-        const created = await layoutService.createLayout({name: "Silvester", activeFrom, isActive: false});
+        const created = await layoutService.createLayout({name: "Silvester", activeFrom, isActive: false}, "staff-1");
 
         expect(created).toEqual({id: created.id, name: "Silvester", isActive: false, activeFrom, placements: []});
         expect("activeUntil" in created).toBe(false);
@@ -56,7 +56,7 @@ describe("LayoutService", () => {
             name: "Silvester",
             activeFrom: activeFrom.toISOString(),
             activeUntil: activeUntil.toISOString()
-        });
+        }, "staff-1");
 
         expect(created.activeFrom).toBeInstanceOf(Date);
         expect(created.activeFrom).toEqual(activeFrom);
@@ -67,8 +67,8 @@ describe("LayoutService", () => {
     it("allows duplicate layout names like ZoneService does for zones", async () => {
         const {layoutService} = createService();
 
-        await layoutService.createLayout({name: "Wochenende", activeFrom});
-        await layoutService.createLayout({name: "Wochenende", activeFrom});
+        await layoutService.createLayout({name: "Wochenende", activeFrom}, "staff-1");
+        await layoutService.createLayout({name: "Wochenende", activeFrom}, "staff-1");
 
         expect(await layoutService.getAllLayouts()).toHaveLength(2);
     });
@@ -85,7 +85,7 @@ describe("LayoutService", () => {
     ])("rejects invalid layout creation input %o", async input => {
         const {layoutStore, layoutService} = createService();
 
-        await expect(layoutService.createLayout(input)).rejects.toThrow(BadRequest);
+        await expect(layoutService.createLayout(input, "staff-1")).rejects.toThrow(BadRequest);
         expect(await layoutStore.getEvents()).toEqual([]);
     });
 
@@ -111,9 +111,9 @@ describe("LayoutService", () => {
 
     it("records LAYOUT_ACTIVATED when reactivating a layout", async () => {
         const {layoutStore, layoutService} = createService();
-        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: false});
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: false}, "staff-1");
 
-        const updated = await layoutService.updateLayout(layout.id, {name: "Wochenende", isActive: true, reason: "Zurück"});
+        const updated = await layoutService.updateLayout(layout.id, {name: "Wochenende", isActive: true, reason: "Zurück"}, "staff-1");
 
         expect(updated.isActive).toBe(true);
         expect((await layoutStore.getEventsById(layout.id)).map(e => e.eventType))
@@ -122,13 +122,13 @@ describe("LayoutService", () => {
 
     it("appends no events when update matches current state", async () => {
         const {layoutStore, layoutService} = createService();
-        const layout = await layoutService.createLayout({name: "Terrasse", activeFrom});
+        const layout = await layoutService.createLayout({name: "Terrasse", activeFrom}, "staff-1");
 
         await layoutService.updateLayout(layout.id, {
             name: " Terrasse ",
             isActive: true,
             reason: "Prüfung"
-        });
+        }, "staff-1");
 
         expect(await layoutStore.getEventsById(layout.id)).toHaveLength(1);
     });
@@ -139,9 +139,9 @@ describe("LayoutService", () => {
         {name: "Terrasse", isActive: undefined as unknown as boolean, reason: "Test"}
     ])("rejects invalid layout update input %o", async input => {
         const {layoutService} = createService();
-        const layout = await layoutService.createLayout({name: "Terrasse", activeFrom});
+        const layout = await layoutService.createLayout({name: "Terrasse", activeFrom}, "staff-1");
 
-        await expect(layoutService.updateLayout(layout.id, input)).rejects.toThrow(BadRequest);
+        await expect(layoutService.updateLayout(layout.id, input, "staff-1")).rejects.toThrow(BadRequest);
     });
 
     it("rejects update for unknown layout", async () => {
@@ -151,12 +151,12 @@ describe("LayoutService", () => {
             name: "Terrasse",
             isActive: true,
             reason: "Test"
-        })).rejects.toThrow(LayoutNotFoundError);
+        }, "staff-1")).rejects.toThrow(LayoutNotFoundError);
     });
 
     it("throws LayoutConcurrencyError when expected version is stale", async () => {
         const {layoutStore, layoutService} = createService();
-        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom});
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom}, "staff-1");
 
         await expect(layoutStore.append([{
             eventType: "LAYOUT_DEACTIVATED",
@@ -171,8 +171,8 @@ describe("LayoutService", () => {
 
     it("lists layouts and gets a layout by id", async () => {
         const {layoutService} = createService();
-        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom, activeUntil});
-        const silvester = await layoutService.createLayout({name: "Silvester", activeFrom});
+        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom, activeUntil}, "staff-1");
+        const silvester = await layoutService.createLayout({name: "Silvester", activeFrom}, "staff-1");
 
         expect(await layoutService.getAllLayouts()).toEqual([weekend, silvester]);
         expect(await layoutService.getLayoutById(silvester.id)).toEqual(silvester);
@@ -218,10 +218,10 @@ describe("LayoutService placements", () => {
 
     it("moves a table to another zone by replacing its placement", async () => {
         const {layoutService, layout} = await setup();
-        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Stellen");
+        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Stellen", "staff-1");
 
         const moved = await layoutService.placeTable(
-            layout.id, "table-1", {zoneId: "zone-2", x: 50, y: 60, rotation: 180}, "Umstellen"
+            layout.id, "table-1", {zoneId: "zone-2", x: 50, y: 60, rotation: 180}, "Umstellen", "staff-1"
         );
 
         expect(moved.placements).toEqual([{tableId: "table-1", zoneId: "zone-2", x: 50, y: 60, rotation: 180}]);
@@ -229,9 +229,9 @@ describe("LayoutService placements", () => {
 
     it("unplaces a table and records TABLE_UNPLACED", async () => {
         const {layoutStore, layoutService, layout} = await setup();
-        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Stellen");
+        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Stellen", "staff-1");
 
-        const updated = await layoutService.unplaceTable(layout.id, "table-1", "Entfernen");
+        const updated = await layoutService.unplaceTable(layout.id, "table-1", "Entfernen", "staff-1");
 
         expect(updated.placements).toEqual([]);
         expect((await layoutStore.getEventsById(layout.id)).map(e => e.eventType))
@@ -240,7 +240,7 @@ describe("LayoutService placements", () => {
 
     it("updates several placements atomically in one batch", async () => {
         const {layoutStore, layoutService, layout} = await setup();
-        await layoutService.placeTable(layout.id, "table-2", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Stellen");
+        await layoutService.placeTable(layout.id, "table-2", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Stellen", "staff-1");
 
         const updated = await layoutService.updatePlacements(layout.id, {
             placements: [
@@ -262,10 +262,10 @@ describe("LayoutService placements", () => {
 
     it("appends no events when placements do not change", async () => {
         const {layoutStore, layoutService, layout} = await setup();
-        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 5, y: 5, rotation: 0}, "Stellen");
+        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 5, y: 5, rotation: 0}, "Stellen", "staff-1");
 
-        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 5, y: 5, rotation: 0}, "Nochmal");
-        await layoutService.unplaceTable(layout.id, "table-9", "Nicht platziert");
+        await layoutService.placeTable(layout.id, "table-1", {zoneId: "zone-1", x: 5, y: 5, rotation: 0}, "Nochmal", "staff-1");
+        await layoutService.unplaceTable(layout.id, "table-9", "Nicht platziert", "staff-1");
 
         expect(await layoutStore.getEventsById(layout.id)).toHaveLength(2);
     });
@@ -286,31 +286,31 @@ describe("LayoutService placements", () => {
     ])("rejects invalid placement update %o", async command => {
         const {layoutStore, layoutService, layout} = await setup();
 
-        await expect(layoutService.updatePlacements(layout.id, command)).rejects.toThrow(BadRequest);
+        await expect(layoutService.updatePlacements(layout.id, command, "staff-1")).rejects.toThrow(BadRequest);
         expect(await layoutStore.getEventsById(layout.id)).toHaveLength(1);
     });
 
     it("rejects placement updates for an unknown layout", async () => {
         const {layoutService} = await setup();
 
-        await expect(layoutService.placeTable("missing", "table-1", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Test"))
+        await expect(layoutService.placeTable("missing", "table-1", {zoneId: "zone-1", x: 0, y: 0, rotation: 0}, "Test", "staff-1"))
             .rejects.toThrow(LayoutNotFoundError);
-        await expect(layoutService.unplaceTable("missing", "table-1", "Test"))
+        await expect(layoutService.unplaceTable("missing", "table-1", "Test", "staff-1"))
             .rejects.toThrow(LayoutNotFoundError);
     });
 
     it("rejects placements for unknown tables or zones when views are provided", async () => {
         const {layoutService, layout, tableService, zoneService} = await setup(true);
         const table = await tableService.createTable(new TableDto({name: "T1", shape: "square", minCapacity: 2, maxCapacity: 4}));
-        const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600});
+        const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
 
-        await expect(layoutService.placeTable(layout.id, "missing-table", {zoneId: zone.id, x: 0, y: 0, rotation: 0}, "Test"))
+        await expect(layoutService.placeTable(layout.id, "missing-table", {zoneId: zone.id, x: 0, y: 0, rotation: 0}, "Test", "staff-1"))
             .rejects.toThrow(BadRequest);
-        await expect(layoutService.placeTable(layout.id, table.id, {zoneId: "missing-zone", x: 0, y: 0, rotation: 0}, "Test"))
+        await expect(layoutService.placeTable(layout.id, table.id, {zoneId: "missing-zone", x: 0, y: 0, rotation: 0}, "Test", "staff-1"))
             .rejects.toThrow(BadRequest);
-        await expect(layoutService.unplaceTable(layout.id, "missing-table", "Test")).rejects.toThrow(BadRequest);
+        await expect(layoutService.unplaceTable(layout.id, "missing-table", "Test", "staff-1")).rejects.toThrow(BadRequest);
 
-        const placed = await layoutService.placeTable(layout.id, table.id, {zoneId: zone.id, x: 0, y: 0, rotation: 0}, "Test");
+        const placed = await layoutService.placeTable(layout.id, table.id, {zoneId: zone.id, x: 0, y: 0, rotation: 0}, "Test", "staff-1");
         expect(placed.placements).toEqual([{tableId: table.id, zoneId: zone.id, x: 0, y: 0, rotation: 0}]);
     });
 });

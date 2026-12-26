@@ -14,7 +14,7 @@ import {LayoutViewService} from "../layout/history/layout.view.service";
 import LayoutService from "../layout/layout.service";
 import {createQueryRequest, createResponse, sentJson} from "../http/http.test.fixture";
 
-describe("floorplan routes", () => {
+describe("floorPlan routes", () => {
     let zoneStore: InMemoryZoneEventStore;
     let tableStore: InMemoryEventStore;
     let layoutStore: InMemoryLayoutEventStore;
@@ -38,21 +38,21 @@ describe("floorplan routes", () => {
         const tableService = new TableService(tableStore, tableView);
         const zoneView = new ZoneViewService(zoneStore);
         const layoutService = new LayoutService(layoutStore, new LayoutViewService(layoutStore), tableView, zoneView);
-        const innen = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600});
-        const terrasse = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400});
+        const innen = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
+        const terrasse = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
         const t1 = await tableService.createTable(new TableDto({name: "T1", shape: "square", minCapacity: 2, maxCapacity: 4}));
-        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom: new Date("2020-01-01T00:00:00.000Z")});
+        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom: new Date("2020-01-01T00:00:00.000Z")}, "staff-1");
         const silvester = await layoutService.createLayout({
             name: "Silvester",
             activeFrom: new Date("2030-12-31T18:00:00.000Z"),
             activeUntil: new Date("2031-01-01T06:00:00.000Z")
-        });
-        await layoutService.placeTable(weekend.id, t1.id, {zoneId: innen.id, x: 100, y: 100, rotation: 0}, "Stellen");
-        await layoutService.placeTable(silvester.id, t1.id, {zoneId: terrasse.id, x: 10, y: 10, rotation: 90}, "Stellen");
+        }, "staff-1");
+        await layoutService.placeTable(weekend.id, t1.id, {zoneId: innen.id, x: 100, y: 100, rotation: 0}, "Stellen", "staff-1");
+        await layoutService.placeTable(silvester.id, t1.id, {zoneId: terrasse.id, x: 10, y: 10, rotation: 90}, "Stellen", "staff-1");
         return {innen, terrasse, t1, weekend, silvester};
     }
 
-    test("returns the floorplan of the effective layout", async () => {
+    test("returns the floor plan of the effective layout", async () => {
         const {innen, t1, weekend} = await seed();
         const res = createResponse();
 
@@ -66,7 +66,7 @@ describe("floorplan routes", () => {
         expect(body.unplacedTables).toEqual([]);
     });
 
-    test("returns the floorplan of the layout selected via ?layoutId=", async () => {
+    test("returns the floor plan of the layout selected via ?layoutId=", async () => {
         const {terrasse, t1, silvester} = await seed();
         const res = createResponse();
 
@@ -100,7 +100,7 @@ describe("floorplan routes", () => {
 
     test("returns zones without tables and all tables unplaced when no layout exists", async () => {
         const zoneService = new ZoneService(zoneStore, new ZoneViewService(zoneStore));
-        await zoneService.createZone({name: "Innenraum", width: 800, depth: 600});
+        await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
         const res = createResponse();
 
         await getFloorPlanRoute()(createQueryRequest({}), res);
@@ -124,7 +124,7 @@ describe("floorplan routes", () => {
         });
     });
 
-    test("controller passes layoutId to the floorplan service", async () => {
+    test("controller passes layoutId to the floorPlanService", async () => {
         const {silvester} = await seed();
         const controller = new FloorPlanController(zoneStore, tableStore, layoutStore);
 

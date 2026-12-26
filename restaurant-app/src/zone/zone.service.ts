@@ -27,7 +27,6 @@ export type UpdateZoneCommand = {
 };
 
 const MAX_TEXT_LENGTH = 255;
-const SYSTEM = "system";
 
 function validateText(value: string | undefined, field: string): string {
     const trimmed = value?.trim() ?? "";
@@ -85,7 +84,7 @@ export default class ZoneService {
         private readonly zoneView: ZoneView = new ZoneViewService(eventStore)
     ) {}
 
-    async createZone(command: CreateZoneCommand, createdBy = SYSTEM): Promise<Zone> {
+    async createZone(command: CreateZoneCommand, createdBy: string): Promise<Zone> {
         const name = validateText(command.name, "Zone name");
         validateDimension(command.width, "width");
         validateDimension(command.depth, "depth");
@@ -101,7 +100,7 @@ export default class ZoneService {
         return {id: zoneId, name, width: command.width, depth: command.depth, isActive: true};
     }
 
-    async updateZone(zoneId: string, command: UpdateZoneCommand, createdBy = SYSTEM): Promise<Zone> {
+    async updateZone(zoneId: string, command: UpdateZoneCommand, createdBy: string): Promise<Zone> {
         const name = validateText(command.name, "Zone name");
         const reason = validateText(command.reason, "Reason");
         validateDimension(command.width, "width");

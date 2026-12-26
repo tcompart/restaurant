@@ -47,7 +47,6 @@ export type UpdatePlacementsCommand = {
 };
 
 const MAX_TEXT_LENGTH = 255;
-const SYSTEM = "system";
 
 function validateText(value: string | undefined, field: string): string {
     const trimmed = value?.trim() ?? "";
@@ -204,7 +203,7 @@ export default class LayoutService {
      * Places, moves and removes tables in a layout atomically. Each change either sets the placement
      * of a table (replacing any previous placement of that table) or removes it (`placement: null`).
      */
-    async updatePlacements(layoutId: string, command: UpdatePlacementsCommand, createdBy = SYSTEM): Promise<Layout> {
+    async updatePlacements(layoutId: string, command: UpdatePlacementsCommand, createdBy: string): Promise<Layout> {
         const reason = validateText(command.reason, "Reason");
         const changes = validatePlacementChanges(command.placements);
         await this.assertPlacementTargetsExist(changes);
@@ -225,16 +224,16 @@ export default class LayoutService {
         tableId: string,
         placement: PlacementCommand,
         reason: string,
-        createdBy = SYSTEM
+        createdBy: string
     ): Promise<Layout> {
         return this.updatePlacements(layoutId, {placements: [{tableId, placement}], reason}, createdBy);
     }
 
-    async unplaceTable(layoutId: string, tableId: string, reason: string, createdBy = SYSTEM): Promise<Layout> {
+    async unplaceTable(layoutId: string, tableId: string, reason: string, createdBy: string): Promise<Layout> {
         return this.updatePlacements(layoutId, {placements: [{tableId, placement: null}], reason}, createdBy);
     }
 
-    async createLayout(command: CreateLayoutCommand, createdBy = SYSTEM): Promise<Layout> {
+    async createLayout(command: CreateLayoutCommand, createdBy: string): Promise<Layout> {
         const name = validateText(command.name, "Layout name");
         const activeFrom = validateDate(command.activeFrom, "activeFrom");
         const activeUntil = command.activeUntil === undefined || command.activeUntil === null
@@ -258,7 +257,7 @@ export default class LayoutService {
         return {id: layoutId, name, isActive, activeFrom, ...(activeUntil ? {activeUntil} : {}), placements: []};
     }
 
-    async updateLayout(layoutId: string, command: UpdateLayoutCommand, createdBy = SYSTEM): Promise<Layout> {
+    async updateLayout(layoutId: string, command: UpdateLayoutCommand, createdBy: string): Promise<Layout> {
         const name = validateText(command.name, "Layout name");
         const reason = validateText(command.reason, "Reason");
         if (typeof command.isActive !== "boolean") {

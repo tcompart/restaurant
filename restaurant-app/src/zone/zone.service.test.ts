@@ -28,7 +28,7 @@ describe("ZoneService", () => {
         {name: "Innenraum", width: 800.5, depth: 600}
     ])("rejects invalid zone creation input %o", async input => {
         const {zoneService} = createServices();
-        await expect(zoneService.createZone(input)).rejects.toThrow(BadRequest);
+        await expect(zoneService.createZone(input, "staff-1")).rejects.toThrow(BadRequest);
     });
 
     it("records only changed aspects as events when updating a zone", async () => {
@@ -62,7 +62,7 @@ describe("ZoneService", () => {
 
     it("appends no events when update matches current state", async () => {
         const {zoneStore, zoneService} = createServices();
-        const zone = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400});
+        const zone = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
 
         await zoneService.updateZone(zone.id, {
             name: "Terrasse",
@@ -70,14 +70,14 @@ describe("ZoneService", () => {
             depth: 400,
             isActive: true,
             reason: "Prüfung"
-        });
+        }, "staff-1");
 
         expect(await zoneStore.getEventsById(zone.id)).toHaveLength(1);
     });
 
     it("rejects update without reason or for unknown zone", async () => {
         const {zoneService} = createServices();
-        const zone = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400});
+        const zone = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
 
         await expect(zoneService.updateZone(zone.id, {
             name: "Terrasse",
@@ -85,7 +85,7 @@ describe("ZoneService", () => {
             depth: 400,
             isActive: false,
             reason: "   "
-        })).rejects.toThrow(BadRequest);
+        }, "staff-1")).rejects.toThrow(BadRequest);
 
         await expect(zoneService.updateZone("non-existent", {
             name: "Terrasse",
@@ -93,12 +93,12 @@ describe("ZoneService", () => {
             depth: 400,
             isActive: true,
             reason: "Test"
-        })).rejects.toThrow(ZoneNotFoundError);
+        }, "staff-1")).rejects.toThrow(ZoneNotFoundError);
     });
 
     it("throws ZoneConcurrencyError when expected version is stale", async () => {
         const {zoneStore, zoneService} = createServices();
-        const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600});
+        const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
 
         await expect(zoneStore.append([{
             eventType: "ZONE_DEACTIVATED",

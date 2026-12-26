@@ -29,6 +29,12 @@ export function authenticate(verify: TokenVerifier = token => getAuthController(
     };
 }
 
+/** Returns the authenticated user's id, or undefined when it is missing or blank. */
+export function authenticatedUserId(req: Request): string | undefined {
+    const id = req.user?.id;
+    return typeof id === "string" && id.trim() !== "" ? id : undefined;
+}
+
 export function reservationScope(user: AuthenticatedUser): ReservationScope {
     return user.roles.some(role => role === "ADMIN" || role === "STAFF")
         ? {kind: "all"}

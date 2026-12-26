@@ -1,6 +1,7 @@
 import {Request, Response} from "express";
 import {ZoneController} from "./zone.ctrl";
 import {getZoneEventStore} from "../bootstrap/service-injection";
+import {authenticatedUserId} from "../auth/authenticate";
 import {BadRequest} from "../error/errorHandling";
 import {sendError, sendJson} from "../http/response";
 
@@ -48,7 +49,10 @@ export function createZoneRoute() {
             return sendError(res, new BadRequest("Invalid zone creation request", "400"));
         }
         try {
-            const createdBy = req.user?.id ?? "system";
+            const createdBy = authenticatedUserId(req);
+            if (createdBy === undefined) {
+                return sendJson(res, 401, {message: "Unauthorized"});
+            }
             const zone = await getZoneController().createZone(body, createdBy);
             sendJson(res, 201, {zone});
         } catch (error) {
@@ -65,7 +69,10 @@ export function updateZoneRoute() {
             return sendError(res, new BadRequest("Invalid zone update request", "400"));
         }
         try {
-            const createdBy = req.user?.id ?? "system";
+            const createdBy = authenticatedUserId(req);
+            if (createdBy === undefined) {
+                return sendJson(res, 401, {message: "Unauthorized"});
+            }
             const zone = await getZoneController().updateZone(zoneId, body, createdBy);
             sendJson(res, 200, {zone});
         } catch (error) {

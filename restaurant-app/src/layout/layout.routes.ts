@@ -2,6 +2,7 @@ import {Request, Response} from "express";
 import {LayoutController} from "./layout.ctrl";
 import {CreateLayoutCommand, UpdateLayoutCommand, UpdatePlacementsCommand} from "./layout.service";
 import {getLayoutEventStore, getTableEventStore, getZoneEventStore} from "../bootstrap/service-injection";
+import {authenticatedUserId} from "../auth/authenticate";
 import {BadRequest} from "../error/errorHandling";
 import {sendError, sendJson} from "../http/response";
 
@@ -41,10 +42,6 @@ function isUpdatePlacementsBody(body: Body): body is Body & UpdatePlacementsComm
         && typeof body.reason === "string";
 }
 
-function createdByOf(req: Request): string {
-    return req.user?.id ?? "system";
-}
-
 export function getLayoutsRoute() {
     return async (_req: Request, res: Response) => {
         try {
@@ -77,8 +74,12 @@ export function createLayoutRoute() {
         if (!isCreateLayoutBody(body)) {
             return sendError(res, new BadRequest("Invalid layout creation request", "400"));
         }
+        const createdBy = authenticatedUserId(req);
+        if (createdBy === undefined) {
+            return sendJson(res, 401, {message: "Unauthorized"});
+        }
         try {
-            const layout = await getLayoutController().createLayout(body, createdByOf(req));
+            const layout = await getLayoutController().createLayout(body, createdBy);
             sendJson(res, 201, {layout});
         } catch (error) {
             sendError(res, error);
@@ -93,8 +94,12 @@ export function updateLayoutRoute() {
         if (typeof layoutId !== "string" || !isUpdateLayoutBody(body)) {
             return sendError(res, new BadRequest("Invalid layout update request", "400"));
         }
+        const createdBy = authenticatedUserId(req);
+        if (createdBy === undefined) {
+            return sendJson(res, 401, {message: "Unauthorized"});
+        }
         try {
-            const layout = await getLayoutController().updateLayout(layoutId, body, createdByOf(req));
+            const layout = await getLayoutController().updateLayout(layoutId, body, createdBy);
             sendJson(res, 200, {layout});
         } catch (error) {
             sendError(res, error);
@@ -109,8 +114,12 @@ export function updatePlacementsRoute() {
         if (typeof layoutId !== "string" || !isUpdatePlacementsBody(body)) {
             return sendError(res, new BadRequest("Invalid layout placements request", "400"));
         }
+        const createdBy = authenticatedUserId(req);
+        if (createdBy === undefined) {
+            return sendJson(res, 401, {message: "Unauthorized"});
+        }
         try {
-            const layout = await getLayoutController().updatePlacements(layoutId, body, createdByOf(req));
+            const layout = await getLayoutController().updatePlacements(layoutId, body, createdBy);
             sendJson(res, 200, {layout});
         } catch (error) {
             sendError(res, error);
