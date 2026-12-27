@@ -1313,7 +1313,7 @@ components:
       enum: [ UNKNOWN, SET_UP, STORED, BROKEN, MISSING, ORDERED ]
     Table:
       type: object
-      required: [ id, isActive, isCommunityTable, maxCapacity, minCapacity, name, setupStatus, shape ]
+      required: [ id, isActive, isCommunityTable, maxCapacity, minCapacity, name, setupStatus, shape, width, depth, height ]
       properties:
         id:
           type: string
@@ -1331,6 +1331,18 @@ components:
           $ref: "#/components/schemas/TableSetupStatus"
         shape:
           type: string
+        width:
+          type: integer
+          minimum: 1
+          description: Width in centimeters.
+        depth:
+          type: integer
+          minimum: 1
+          description: Depth in centimeters.
+        height:
+          type: integer
+          minimum: 1
+          description: Height in centimeters.
     ChangeTableRequest:
       type: object
       required: [ name, isActive, reason ]
@@ -1532,7 +1544,7 @@ components:
           description: Optional end of the layout period; must be after activeFrom.
         isActive:
           type: boolean
-          description: Defaults to true.
+          description: Defaults to false.
     UpdateLayoutRequest:
       type: object
       required: [ name, isActive, reason ]
@@ -1586,6 +1598,34 @@ components:
           minLength: 1
           maxLength: 255
 
+    PlacedTable:
+      allOf:
+        - $ref: "#/components/schemas/TablePlacement"
+        - type: object
+          required: [ name, shape, width, depth, height, minCapacity, maxCapacity, isActive ]
+          properties:
+            name:
+              type: string
+            shape:
+              type: string
+            width:
+              type: integer
+              minimum: 1
+              description: Width in centimeters before rotation.
+            depth:
+              type: integer
+              minimum: 1
+              description: Depth in centimeters before rotation.
+            height:
+              type: integer
+              minimum: 1
+              description: Height in centimeters.
+            minCapacity:
+              type: integer
+            maxCapacity:
+              type: integer
+            isActive:
+              type: boolean
     ZoneLayout:
       allOf:
         - $ref: "#/components/schemas/Zone"
@@ -1595,7 +1635,7 @@ components:
             tables:
               type: array
               items:
-                $ref: "#/components/schemas/TablePlacement"
+                $ref: "#/components/schemas/PlacedTable"
             combinations:
               type: array
               description: Always empty in the current implementation.

@@ -85,6 +85,16 @@ Feature: Floor plan, zones and layouts through the API
     When "Clara" updates layout "Wochenende" to name "Wochenende", active false with reason "Umbau"
     Then the layout "Wochenende" is active false
 
+  Scenario: A later layout change can overwrite an earlier change
+    Given a staff user "Clara" exists for the floor plan API
+    When "Clara" creates an active layout "Wochenende" starting at "2020-01-01T00:00:00.000Z"
+    Then a later update by "Clara" to layout "Wochenende" can overwrite an earlier one
+
+  Scenario: Concurrent layout changes preserve a consistent history
+    Given a staff user "Clara" exists for the floor plan API
+    When "Clara" creates an active layout "Wochenende" starting at "2020-01-01T00:00:00.000Z"
+    Then concurrent updates to layout "Wochenende" by "Clara" preserve a consistent history
+
   Scenario: Staff places and removes a table in a layout
     Given a staff user "Clara" exists for the floor plan API
     And a table "T1" exists for the floor plan API
