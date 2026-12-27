@@ -7,6 +7,41 @@ import {resolve} from "node:path";
 
 dayjs.extend(duration);
 
+export interface Configuration {
+    tables: Table[];
+    opens: TimeOfDay;
+    lastSeating: TimeOfDay;
+    seatingDuration: Duration
+}
+
+export class Default implements Configuration {
+    tables: Table[] = loadTables();
+    opens: TimeOfDay = new TimeOfDay(8);
+    lastSeating: TimeOfDay = new TimeOfDay(20, 30);
+    seatingDuration: Duration = DEFAULT_SEATING_DURATION;
+}
+
+export function loadTables(filePath: string = process.env.TABLE_CONFIG_FILE ?? "config/tables.json"): Table[] {
+    const path = resolve(filePath);
+    let data: unknown;
+    try {
+        data = JSON.parse(readFileSync(path, "utf8"));
+    } catch (error) {
+        throw new Error(`Cannot read table configuration ${path}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (!isRecord(data) || !Array.isArray(data.tableTypes) || data.tableTypes.length === 0) {
+        throw new Error(`Invalid table configuration ${path}: tableTypes must be a non-empty array`);
+    }
+
+    const tables: Table[] = [];
+    for (const [index, type] of data.tableTypes.entries()) {
+        addTables(tables, type, index, path);
+    }
+    return tables;
+}
+
+export const DEFAULT_SEATING_DURATION: Duration = dayjs.duration({minutes: 100});
+
 const MAX_TABLES = 100;
 
 interface ValidatedTableType {
@@ -97,39 +132,4 @@ function addTables(tables: Table[], type: unknown, index: number, path: string):
             setupStatus: "UNKNOWN"
         }));
     }
-}
-
-export function loadTables(filePath: string = process.env.TABLE_CONFIG_FILE ?? "config/tables.json"): Table[] {
-    const path = resolve(filePath);
-    let data: unknown;
-    try {
-        data = JSON.parse(readFileSync(path, "utf8"));
-    } catch (error) {
-        throw new Error(`Cannot read table configuration ${path}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    if (!isRecord(data) || !Array.isArray(data.tableTypes) || data.tableTypes.length === 0) {
-        throw new Error(`Invalid table configuration ${path}: tableTypes must be a non-empty array`);
-    }
-
-    const tables: Table[] = [];
-    for (const [index, type] of data.tableTypes.entries()) {
-        addTables(tables, type, index, path);
-    }
-    return tables;
-}
-
-export const DEFAULT_SEATING_DURATION: Duration = dayjs.duration({minutes: 100});
-
-export class Default implements Configuration {
-    tables: Table[] = loadTables();
-    opens: TimeOfDay = new TimeOfDay(8);
-    lastSeating: TimeOfDay = new TimeOfDay(20, 30);
-    seatingDuration: Duration = DEFAULT_SEATING_DURATION;
-}
-
-export interface Configuration {
-    tables: Table[];
-    opens: TimeOfDay;
-    lastSeating: TimeOfDay;
-    seatingDuration: Duration
 }
