@@ -2,8 +2,11 @@ import {Zone} from "../zone/zone";
 import Table from "../table/table";
 import {TablePlacement} from "../layout/layout";
 
+export type PlacedTable = TablePlacement & Pick<Table,
+    "name" | "shape" | "width" | "depth" | "height" | "minCapacity" | "maxCapacity" | "isActive">;
+
 export type ZoneLayout = Zone & {
-    readonly tables: TablePlacement[];
+    readonly tables: PlacedTable[];
     readonly combinations: unknown[];
 };
 

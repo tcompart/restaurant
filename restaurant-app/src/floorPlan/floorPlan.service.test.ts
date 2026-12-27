@@ -66,13 +66,13 @@ describe("FloorPlan vertical slice (zones, tables, layouts, placements)", () => 
 
     it("shows placed tables in their zone, moves them across zones and removes them again", async () => {
         const {floorPlanService, layoutService, innen, terrasse, t1, t2} = await setup();
-        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom}, "staff-1");
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: true}, "staff-1");
 
         await layoutService.placeTable(layout.id, t1.id, {zoneId: innen.id, x: 100, y: 150, rotation: 0}, "Stellen", "staff-1");
         let floorPlan = await floorPlanService.getFloorPlan();
         expect(floorPlan).toMatchObject({layoutId: layout.id, layoutName: "Wochenende"});
         expect(floorPlan.zones.find(zone => zone.id === innen.id)?.tables)
-            .toEqual([{tableId: t1.id, zoneId: innen.id, x: 100, y: 150, rotation: 0}]);
+            .toEqual([expect.objectContaining({tableId: t1.id, zoneId: innen.id, x: 100, y: 150, rotation: 0, name: "T1", width: 80, depth: 80, height: 75})]);
         expect(floorPlan.zones.find(zone => zone.id === terrasse.id)?.tables).toEqual([]);
         expect(floorPlan.unplacedTables.map(table => table.id)).toEqual([t2.id]);
 
@@ -80,7 +80,7 @@ describe("FloorPlan vertical slice (zones, tables, layouts, placements)", () => 
         floorPlan = await floorPlanService.getFloorPlan();
         expect(floorPlan.zones.find(zone => zone.id === innen.id)?.tables).toEqual([]);
         expect(floorPlan.zones.find(zone => zone.id === terrasse.id)?.tables)
-            .toEqual([{tableId: t1.id, zoneId: terrasse.id, x: 20, y: 30, rotation: 90}]);
+            .toEqual([expect.objectContaining({tableId: t1.id, zoneId: terrasse.id, x: 20, y: 30, rotation: 90})]);
         expect(floorPlan.unplacedTables.map(table => table.id)).toEqual([t2.id]);
 
         await layoutService.unplaceTable(layout.id, t1.id, "Entfernen", "staff-1");
@@ -91,9 +91,10 @@ describe("FloorPlan vertical slice (zones, tables, layouts, placements)", () => 
 
     it("switches placements when the effective layout changes from Wochenende to Silvester", async () => {
         const {floorPlanService: floorPlanService, layoutService, innen, terrasse, t1, t2} = await setup();
-        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom}, "staff-1");
+        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: true}, "staff-1");
         const silvester = await layoutService.createLayout({
             name: "Silvester",
+            isActive: true,
             activeFrom: new Date("2030-12-31T18:00:00.000Z"),
             activeUntil: new Date("2031-01-01T06:00:00.000Z")
         }, "staff-1");
@@ -114,7 +115,7 @@ describe("FloorPlan vertical slice (zones, tables, layouts, placements)", () => 
         const during = await floorPlanService.getFloorPlan(undefined, new Date("2030-12-31T20:00:00.000Z"));
         expect(during).toMatchObject({layoutId: silvester.id, layoutName: "Silvester"});
         expect(during.zones.find(zone => zone.id === terrasse.id)?.tables)
-            .toEqual([{tableId: t1.id, zoneId: terrasse.id, x: 10, y: 10, rotation: 180}]);
+            .toEqual([expect.objectContaining({tableId: t1.id, zoneId: terrasse.id, x: 10, y: 10, rotation: 180})]);
         expect(during.unplacedTables.map(table => table.id)).toEqual([t2.id]);
 
         const after = await floorPlanService.getFloorPlan(undefined, new Date("2031-01-01T06:00:00.000Z"));

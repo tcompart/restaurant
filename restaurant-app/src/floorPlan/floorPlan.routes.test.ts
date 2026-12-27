@@ -41,7 +41,7 @@ describe("floorPlan routes", () => {
         const innen = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
         const terrasse = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
         const t1 = await tableService.createTable(new TableDto({name: "T1", shape: "square", minCapacity: 2, maxCapacity: 4}));
-        const weekend = await layoutService.createLayout({name: "Wochenende", activeFrom: new Date("2020-01-01T00:00:00.000Z")}, "staff-1");
+        const weekend = await layoutService.createLayout({name: "Wochenende", isActive: true, activeFrom: new Date("2020-01-01T00:00:00.000Z")}, "staff-1");
         const silvester = await layoutService.createLayout({
             name: "Silvester",
             activeFrom: new Date("2030-12-31T18:00:00.000Z"),
@@ -62,7 +62,7 @@ describe("floorPlan routes", () => {
         const body = sentJson(res);
         expect(body).toMatchObject({layoutId: weekend.id, layoutName: "Wochenende"});
         expect(body.zones.find((zone: { id: string }) => zone.id === innen.id).tables)
-            .toEqual([{tableId: t1.id, zoneId: innen.id, x: 100, y: 100, rotation: 0}]);
+            .toEqual([expect.objectContaining({tableId: t1.id, zoneId: innen.id, x: 100, y: 100, rotation: 0, name: "T1", shape: "square", width: 80, depth: 80, height: 75})]);
         expect(body.unplacedTables).toEqual([]);
     });
 
@@ -76,7 +76,7 @@ describe("floorPlan routes", () => {
         const body = sentJson(res);
         expect(body).toMatchObject({layoutId: silvester.id, layoutName: "Silvester"});
         expect(body.zones.find((zone: { id: string }) => zone.id === terrasse.id).tables)
-            .toEqual([{tableId: t1.id, zoneId: terrasse.id, x: 10, y: 10, rotation: 90}]);
+            .toEqual([expect.objectContaining({tableId: t1.id, zoneId: terrasse.id, x: 10, y: 10, rotation: 90})]);
     });
 
     test("treats an empty layoutId as not given", async () => {
