@@ -1,5 +1,7 @@
 import {Request} from "express";
 import {createZoneRoute, getZonesRoute, updateZoneRoute} from "./zone.routes";
+import {ZoneController} from "./zone.ctrl";
+import {ZoneConcurrencyError} from "../error/errorHandling";
 import * as services from "../bootstrap/service-injection";
 import {InMemoryZoneEventStore} from "./history/zone.event.repository";
 import {ZoneViewService} from "./history/zone.view.service";
@@ -105,6 +107,110 @@ describe("zone routes", () => {
             await updateZoneRoute()(createRequest({params: {zoneId: "missing"}, body: update}), res);
 
             expect(res.status).toHaveBeenCalledWith(404);
+        });
+    });
+
+    describe("GET /zones (additional)", () => {
+        test("returns an empty list when no zones exist", async () => {
+            const res = createResponse();
+
+            await getZonesRoute()(createRequest(), res);
+
+            expect(res.status).toHaveBeenCalledWith(200);
+            expect(sentJson(res)).toEqual({zones: []});
+        });
+
+        test("responds with 500 when reading zones fails unexpectedly", async () => {
+            jest.spyOn(zoneStore, "getEvents").mockRejectedValueOnce(new Error("store unavailable"));
+            const res = createResponse();
+
+            await getZonesRoute()(createRequest(), res);
+
+            expect(res.status).toHaveBeenCalledWith(500);
+        });
+    });
+
+    describe("POST /zones (additional)", () => {
+        test.each([
+            undefined,
+            {},
+            {name: "Innenraum", width: 800},
+            {name: 5, width: 800, depth: 600},
+            {name: "Innenraum", width: "800", depth: 600},
+            {name: "Innenraum", width: 800, depth: "600"}
+        ])("responds with 400 for invalid body %o", async body => {
+            const res = createResponse();
+
+            await createZoneRoute()(createRequest({body}), res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(await zoneStore.getEvents()).toEqual([]);
+        });
+
+        test.each([
+            {name: "   ", width: 800, depth: 600},
+            {name: "Innenraum", width: 0, depth: 600},
+            {name: "Innenraum", width: 800, depth: 1.5}
+        ])("responds with 400 when the service rejects %o", async body => {
+            const res = createResponse();
+
+            await createZoneRoute()(createRequest({body}), res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(await zoneStore.getEvents()).toEqual([]);
+        });
+    });
+
+    describe("PATCH /zones/:zoneId (additional)", () => {
+        const update = {name: "Hauptraum", width: 900, depth: 600, isActive: false, reason: "Umbau"};
+
+        test.each([
+            {params: {}, body: update},
+            {params: {zoneId: ["a"]}, body: update},
+            {params: {zoneId: "zone-1"}, body: undefined},
+            {params: {zoneId: "zone-1"}, body: {name: "Hauptraum", width: 900, depth: 600, isActive: false}},
+            {params: {zoneId: "zone-1"}, body: {...update, isActive: "false"}},
+            {params: {zoneId: "zone-1"}, body: {...update, width: "900"}}
+        ])("responds with 400 for invalid request %o", async parts => {
+            const res = createResponse();
+
+            await updateZoneRoute()(createRequest(parts), res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+        });
+
+        test("responds with 400 for an empty reason", async () => {
+            const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
+            const res = createResponse();
+
+            await updateZoneRoute()(createRequest({params: {zoneId: zone.id}, body: {...update, reason: "  "}}), res);
+
+            expect(res.status).toHaveBeenCalledWith(400);
+            expect(await zoneStore.getEventsById(zone.id)).toHaveLength(1);
+        });
+
+        test("responds with 409 on a concurrent change", async () => {
+            const zone = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
+            jest.spyOn(zoneStore, "append").mockRejectedValueOnce(new ZoneConcurrencyError(zone.id));
+            const res = createResponse();
+
+            await updateZoneRoute()(createRequest({params: {zoneId: zone.id}, body: update}), res);
+
+            expect(res.status).toHaveBeenCalledWith(409);
+        });
+    });
+
+    describe("ZoneController", () => {
+        test("uses an in-memory store when none is given", async () => {
+            const controller = new ZoneController();
+
+            const created = await controller.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
+            const updated = await controller.updateZone(created.id, {
+                name: "Terrasse", width: 500, depth: 400, isActive: false, reason: "Winterpause"
+            }, "staff-2");
+
+            expect(updated).toEqual({...created, isActive: false});
+            expect(await controller.getAllZones()).toEqual([updated]);
         });
     });
 });
