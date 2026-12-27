@@ -12,6 +12,7 @@ import {
 import {LayoutEventStore, toDateOrUndefined} from "./history/layout.event.repository";
 import {LayoutView, LayoutViewService} from "./history/layout.view.service";
 import {BadRequest, LayoutConcurrencyError} from "../error/errorHandling";
+import {assertPlacementsFit, resultingPlacements} from "./layout.geometry";
 import {TableView} from "../table/history/table.view.service";
 import {ZoneView} from "../zone/history/zone.view.service";
 
@@ -37,7 +38,6 @@ export type PlacementCommand = {
 
 export type PlacementChange = {
     tableId: string;
-    /** New placement of the table, or `null` to remove the table from the layout. */
     placement: PlacementCommand | null;
 };
 
@@ -45,6 +45,119 @@ export type UpdatePlacementsCommand = {
     placements: PlacementChange[];
     reason: string;
 };
+
+export default class LayoutService {
+    constructor(
+        private readonly eventStore: LayoutEventStore,
+        private readonly layoutView: LayoutView = new LayoutViewService(eventStore),
+        private readonly tableView?: TableView,
+        private readonly zoneView?: ZoneView
+    ) {}
+
+    async updatePlacements(layoutId: string, command: UpdatePlacementsCommand, createdBy: string): Promise<Layout> {
+        const reason = validateText(command.reason, "Reason");
+        const changes = validatePlacementChanges(command.placements);
+        await this.assertPlacementTargetsExist(changes);
+        const {layout, version} = await this.layoutView.getLayoutById(layoutId);
+        await this.assertResultingGeometryFits(layout, changes);
+        const events = decidePlacementEvents(layout, changes, reason, createdBy, new Date());
+        return this.commitChanges(layoutId, version, events);
+    }
+
+    async placeTable(
+        layoutId: string,
+        tableId: string,
+        placement: PlacementCommand,
+        reason: string,
+        createdBy: string
+    ): Promise<Layout> {
+        return this.updatePlacements(layoutId, {placements: [{tableId, placement}], reason}, createdBy);
+    }
+
+    async unplaceTable(layoutId: string, tableId: string, reason: string, createdBy: string): Promise<Layout> {
+        return this.updatePlacements(layoutId, {placements: [{tableId, placement: null}], reason}, createdBy);
+    }
+
+    async createLayout(command: CreateLayoutCommand, createdBy: string): Promise<Layout> {
+        const name = validateText(command.name, "Layout name");
+        const activeFrom = validateDate(command.activeFrom, "activeFrom");
+        const activeUntil = command.activeUntil === undefined || command.activeUntil === null
+            ? undefined
+            : validateDate(command.activeUntil, "activeUntil");
+        validatePeriod(activeFrom, activeUntil);
+        if (command.isActive !== undefined && typeof command.isActive !== "boolean") {
+            throw new BadRequest("isActive must be a boolean", "400");
+        }
+        const isActive = command.isActive ?? false;
+
+        const layoutId = crypto.randomUUID();
+        const event = createLayoutCreatedEvent(layoutId, createdBy, new Date(), {
+            layoutId,
+            name,
+            isActive,
+            activeFrom,
+            ...(activeUntil ? {activeUntil} : {})
+        });
+        await this.eventStore.append([event]);
+        return {id: layoutId, name, isActive, activeFrom, ...(activeUntil ? {activeUntil} : {}), placements: []};
+    }
+
+    async updateLayout(layoutId: string, command: UpdateLayoutCommand, createdBy: string): Promise<Layout> {
+        const name = validateText(command.name, "Layout name");
+        const reason = validateText(command.reason, "Reason");
+        if (typeof command.isActive !== "boolean") {
+            throw new BadRequest("isActive must be a boolean", "400");
+        }
+
+        const normalized: UpdateLayoutCommand = {...command, name, reason};
+        const {layout, version} = await this.layoutView.getLayoutById(layoutId);
+        const events = decideUpdateEvents(layout, normalized, createdBy, new Date());
+        return this.commitChanges(layoutId, version, events);
+    }
+
+    async getAllLayouts(): Promise<Layout[]> {
+        return this.layoutView.getAllLayouts();
+    }
+
+    async getLayoutById(layoutId: string): Promise<Layout> {
+        return (await this.layoutView.getLayoutById(layoutId)).layout;
+    }
+
+    private async commitChanges(layoutId: string, version: number, events: LayoutHistoryEvent[]): Promise<Layout> {
+        return this.eventStore.withLockedLayouts([layoutId], async lockedStore => {
+            const lockedView = new LayoutViewService(lockedStore);
+            const current = await lockedView.getLayoutById(layoutId);
+            assertUnchanged(layoutId, version, current.version);
+            if (events.length > 0) {
+                await lockedStore.append(events, version);
+            }
+            return (await lockedView.getLayoutById(layoutId)).layout;
+        });
+    }
+
+    private async assertPlacementTargetsExist(changes: PlacementChange[]): Promise<void> {
+        for (const change of changes) {
+            if (this.tableView && !(await this.tableView.findTableById(change.tableId))) {
+                throw new BadRequest(`Table ${change.tableId} not found`, "400");
+            }
+            if (change.placement && this.zoneView && !(await this.zoneView.findZoneById(change.placement.zoneId))) {
+                throw new BadRequest(`Zone ${change.placement.zoneId} not found`, "400");
+            }
+        }
+    }
+
+    private async assertResultingGeometryFits(layout: Layout, changes: PlacementChange[]): Promise<void> {
+        if (!this.tableView || !this.zoneView) {
+            return;
+        }
+        const [tables, zones] = await Promise.all([this.tableView.getAllTables(), this.zoneView.getAllZones()]);
+        assertPlacementsFit(
+            resultingPlacements(layout.placements, changes),
+            new Map(tables.map(table => [table.id, table])),
+            new Map(zones.map(zone => [zone.id, zone]))
+        );
+    }
+}
 
 const MAX_TEXT_LENGTH = 255;
 
@@ -183,109 +296,4 @@ function decideUpdateEvents(layout: Layout, command: UpdateLayoutCommand, create
             : createLayoutDeactivatedEvent(layout.id, createdBy, now, command.reason));
     }
     return events;
-}
-
-export default class LayoutService {
-    constructor(
-        private readonly eventStore: LayoutEventStore,
-        private readonly layoutView: LayoutView = new LayoutViewService(eventStore),
-        private readonly tableView?: TableView,
-        private readonly zoneView?: ZoneView
-    ) {}
-
-    /** Checks that referenced tables and zones exist, if the corresponding views are available. */
-    private async assertPlacementTargetsExist(changes: PlacementChange[]): Promise<void> {
-        for (const change of changes) {
-            if (this.tableView && !(await this.tableView.findTableById(change.tableId))) {
-                throw new BadRequest(`Table ${change.tableId} not found`, "400");
-            }
-            if (change.placement && this.zoneView && !(await this.zoneView.findZoneById(change.placement.zoneId))) {
-                throw new BadRequest(`Zone ${change.placement.zoneId} not found`, "400");
-            }
-        }
-    }
-
-    /**
-     * Places, moves and removes tables in a layout atomically. Each change either sets the placement
-     * of a table (replacing any previous placement of that table) or removes it (`placement: null`).
-     */
-    async updatePlacements(layoutId: string, command: UpdatePlacementsCommand, createdBy: string): Promise<Layout> {
-        const reason = validateText(command.reason, "Reason");
-        const changes = validatePlacementChanges(command.placements);
-        await this.assertPlacementTargetsExist(changes);
-        const {layout, version} = await this.layoutView.getLayoutById(layoutId);
-        const events = decidePlacementEvents(layout, changes, reason, createdBy, new Date());
-        return this.commitChanges(layoutId, version, events);
-    }
-
-    async placeTable(
-        layoutId: string,
-        tableId: string,
-        placement: PlacementCommand,
-        reason: string,
-        createdBy: string
-    ): Promise<Layout> {
-        return this.updatePlacements(layoutId, {placements: [{tableId, placement}], reason}, createdBy);
-    }
-
-    async unplaceTable(layoutId: string, tableId: string, reason: string, createdBy: string): Promise<Layout> {
-        return this.updatePlacements(layoutId, {placements: [{tableId, placement: null}], reason}, createdBy);
-    }
-
-    async createLayout(command: CreateLayoutCommand, createdBy: string): Promise<Layout> {
-        const name = validateText(command.name, "Layout name");
-        const activeFrom = validateDate(command.activeFrom, "activeFrom");
-        const activeUntil = command.activeUntil === undefined || command.activeUntil === null
-            ? undefined
-            : validateDate(command.activeUntil, "activeUntil");
-        validatePeriod(activeFrom, activeUntil);
-        if (command.isActive !== undefined && typeof command.isActive !== "boolean") {
-            throw new BadRequest("isActive must be a boolean", "400");
-        }
-        const isActive = command.isActive ?? false;
-
-        const layoutId = crypto.randomUUID();
-        const event = createLayoutCreatedEvent(layoutId, createdBy, new Date(), {
-            layoutId,
-            name,
-            isActive,
-            activeFrom,
-            ...(activeUntil ? {activeUntil} : {})
-        });
-        await this.eventStore.append([event]);
-        return {id: layoutId, name, isActive, activeFrom, ...(activeUntil ? {activeUntil} : {}), placements: []};
-    }
-
-    async updateLayout(layoutId: string, command: UpdateLayoutCommand, createdBy: string): Promise<Layout> {
-        const name = validateText(command.name, "Layout name");
-        const reason = validateText(command.reason, "Reason");
-        if (typeof command.isActive !== "boolean") {
-            throw new BadRequest("isActive must be a boolean", "400");
-        }
-
-        const normalized: UpdateLayoutCommand = {...command, name, reason};
-        const {layout, version} = await this.layoutView.getLayoutById(layoutId);
-        const events = decideUpdateEvents(layout, normalized, createdBy, new Date());
-        return this.commitChanges(layoutId, version, events);
-    }
-
-    async getAllLayouts(): Promise<Layout[]> {
-        return this.layoutView.getAllLayouts();
-    }
-
-    async getLayoutById(layoutId: string): Promise<Layout> {
-        return (await this.layoutView.getLayoutById(layoutId)).layout;
-    }
-
-    private async commitChanges(layoutId: string, version: number, events: LayoutHistoryEvent[]): Promise<Layout> {
-        return this.eventStore.withLockedLayouts([layoutId], async lockedStore => {
-            const lockedView = new LayoutViewService(lockedStore);
-            const current = await lockedView.getLayoutById(layoutId);
-            assertUnchanged(layoutId, version, current.version);
-            if (events.length > 0) {
-                await lockedStore.append(events, version);
-            }
-            return (await lockedView.getLayoutById(layoutId)).layout;
-        });
-    }
 }

@@ -316,6 +316,29 @@ When("{string} places table {string} in layout {string} with:",
         await updatePlacements(this, actorName, layoutName, change, reason);
     });
 
+When("{string} attempts to place table {string} in layout {string} with:",
+    async function (this: World, actorName: string, tableName: string, layoutName: string, table: DataTable) {
+        const {zone, x, y, rotation, reason} = table.rowsHash();
+        const scenario = state(this);
+        const layoutId = idOf(scenario.layoutIdsByName, layoutName, "Layout");
+        const response = await request(app)
+            .patch("/layouts/" + layoutId + "/placements")
+            .auth(tokenOf(this, actorName), {type: "bearer"})
+            .send({
+                placements: [{
+                    tableId: idOf(scenario.tableIdsByName, tableName, "Table"),
+                    placement: {
+                        zoneId: idOf(scenario.zoneIdsByName, zone, "Zone"),
+                        x: Number(x),
+                        y: Number(y),
+                        rotation: Number(rotation)
+                    }
+                }],
+                reason
+            });
+        scenario.lastStatus = response.status;
+    });
+
 When("{string} removes table {string} from layout {string} with reason {string}",
     async function (this: World, actorName: string, tableName: string, layoutName: string, reason: string) {
         const change = {tableId: idOf(state(this).tableIdsByName, tableName, "Table"), placement: null};

@@ -355,8 +355,10 @@ be validated with `npx @redocly/cli lint openapi/openapi.yaml`.
   an inactive or future one. Placed entries include IDs, coordinates, names,
   shapes, dimensions, capacities and active status. The intended
   public access policy is still to be decided.
-* This is an initial vertical slice: zone-boundary and collision checks, and
-  confirmed combinations are not yet implemented. Deactivation is not yet
+* Placement updates reject tables that do not lie completely inside their zone
+  and tables that overlap another table in the same zone (`400`); tables may
+  touch at their edges. The check uses the resulting state of the whole batch.
+  This is an initial vertical slice: confirmed combinations are not yet implemented. Deactivation is not yet
   blocked by placements in the current layout.
 
 ### Reservation task endpoints

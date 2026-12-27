@@ -120,3 +120,42 @@ Feature: Floor plan, zones and layouts through the API
     When "Clara" removes table "T1" from layout "Wochenende" with reason "Entfernen"
     Then table "T1" is among the unplaced tables of the public floor plan
     And the public floor plan shows no tables in zone "Innenraum"
+
+  Scenario: Reject placements outside zone boundaries or overlapping another table
+    Given a staff user "Clara" exists for the floor plan API
+    And a table "T1" exists for the floor plan API
+    And a table "T2" exists for the floor plan API
+    When "Clara" creates a zone "Innenraum" with width 800 cm and depth 600 cm
+    And "Clara" creates an active layout "Wochenende" starting at "2020-01-01T00:00:00.000Z"
+    And "Clara" places table "T1" in layout "Wochenende" with:
+      | zone     | Innenraum |
+      | x        | 100       |
+      | y        | 150       |
+      | rotation | 0         |
+      | reason   | Stellen   |
+    When "Clara" attempts to place table "T2" in layout "Wochenende" with:
+      | zone     | Innenraum |
+      | x        | 750       |
+      | y        | 150       |
+      | rotation | 0         |
+      | reason   | Stellen   |
+    Then the floor plan API rejects the request with status 400
+    And the public floor plan shows table "T1" with:
+      | zone     | Innenraum |
+      | x        | 100       |
+      | y        | 150       |
+      | rotation | 0         |
+    And table "T2" is among the unplaced tables of the public floor plan
+    When "Clara" attempts to place table "T2" in layout "Wochenende" with:
+      | zone     | Innenraum |
+      | x        | 140       |
+      | y        | 150       |
+      | rotation | 0         |
+      | reason   | Stellen   |
+    Then the floor plan API rejects the request with status 400
+    And the public floor plan shows table "T1" with:
+      | zone     | Innenraum |
+      | x        | 100       |
+      | y        | 150       |
+      | rotation | 0         |
+    And table "T2" is among the unplaced tables of the public floor plan

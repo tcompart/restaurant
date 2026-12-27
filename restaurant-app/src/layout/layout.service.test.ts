@@ -314,3 +314,145 @@ describe("LayoutService placements", () => {
         expect(placed.placements).toEqual([{tableId: table.id, zoneId: zone.id, x: 0, y: 0, rotation: 0}]);
     });
 });
+
+describe("LayoutService placement geometry", () => {
+    const activeFrom = new Date("2020-01-01T00:00:00.000Z");
+
+    async function setupGeometry() {
+        const layoutStore = new InMemoryLayoutEventStore();
+        const zoneStore = new InMemoryZoneEventStore();
+        const tableStore = new InMemoryEventStore();
+        const tableView = new TableViewService(tableStore);
+        const tableService = new TableService(tableStore, tableView);
+        const zoneService = new ZoneService(zoneStore, new ZoneViewService(zoneStore));
+        const layoutService = new LayoutService(
+            layoutStore, new LayoutViewService(layoutStore), tableView, new ZoneViewService(zoneStore)
+        );
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom}, "staff-1");
+        const innen = await zoneService.createZone({name: "Innenraum", width: 800, depth: 600}, "staff-1");
+        const terrasse = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
+        const square = (name: string) => tableService.createTable(new TableDto({name, shape: "square", minCapacity: 2, maxCapacity: 4}));
+        const a = await square("A");
+        const b = await square("B");
+        const rect = await tableService.createTable(new TableDto({
+            name: "R", shape: "rectangle", minCapacity: 4, maxCapacity: 6, width: 120, depth: 80
+        }));
+        const narrow = await zoneService.createZone({name: "Schmal", width: 100, depth: 600}, "staff-1");
+        const shallow = await zoneService.createZone({name: "Flach", width: 800, depth: 100}, "staff-1");
+        return {layoutStore, layoutService, layout, innen, terrasse, narrow, shallow, a, b, rect};
+    }
+
+    it("allows a table exactly on the right and bottom zone edge", async () => {
+        const {layoutService, layout, innen, a} = await setupGeometry();
+
+        const placed = await layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x: 720, y: 520, rotation: 0}, "Stellen", "staff-1");
+
+        expect(placed.placements).toHaveLength(1);
+    });
+
+    it.each([[721, 0], [0, 521]])("rejects a table exceeding the zone at (%p, %p) with 400", async (x, y) => {
+        const {layoutService, layout, innen, a} = await setupGeometry();
+
+        const attempt = layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x, y, rotation: 0}, "Stellen", "staff-1");
+
+        await expect(attempt).rejects.toThrow(BadRequest);
+        await expect(layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x, y, rotation: 0}, "Stellen", "staff-1"))
+            .rejects.toThrow("Table " + a.id + " does not fit inside zone " + innen.id);
+        expect((await layoutService.getLayoutById(layout.id)).placements).toEqual([]);
+    });
+
+    it("accounts for rotation 90 and 270 swapping width and depth", async () => {
+        const {layoutService, layout, narrow, shallow, rect} = await setupGeometry();
+
+        await expect(layoutService.placeTable(layout.id, rect.id, {zoneId: narrow.id, x: 0, y: 0, rotation: 0}, "Stellen", "staff-1"))
+            .rejects.toThrow(BadRequest);
+        await expect(layoutService.placeTable(layout.id, rect.id, {zoneId: narrow.id, x: 0, y: 0, rotation: 90}, "Stellen", "staff-1"))
+            .resolves.toMatchObject({placements: [{tableId: rect.id, rotation: 90}]});
+        await expect(layoutService.placeTable(layout.id, rect.id, {zoneId: shallow.id, x: 0, y: 0, rotation: 0}, "Stellen", "staff-1"))
+            .resolves.toMatchObject({placements: [{tableId: rect.id, rotation: 0}]});
+        await expect(layoutService.placeTable(layout.id, rect.id, {zoneId: shallow.id, x: 0, y: 0, rotation: 270}, "Stellen", "staff-1"))
+            .rejects.toThrow("does not fit inside zone " + shallow.id);
+    });
+
+    it("rejects overlapping tables in the same zone with 400", async () => {
+        const {layoutService, layout, innen, a, b} = await setupGeometry();
+        await layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x: 100, y: 100, rotation: 0}, "Stellen", "staff-1");
+
+        await expect(layoutService.placeTable(layout.id, b.id, {zoneId: innen.id, x: 150, y: 150, rotation: 0}, "Stellen", "staff-1"))
+            .rejects.toThrow("Table " + a.id + " overlaps table " + b.id + " in zone " + innen.id);
+    });
+
+    it("allows tables touching edge to edge horizontally and vertically", async () => {
+        const {layoutService, layout, innen, a, b} = await setupGeometry();
+        await layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x: 100, y: 100, rotation: 0}, "Stellen", "staff-1");
+
+        await expect(layoutService.placeTable(layout.id, b.id, {zoneId: innen.id, x: 180, y: 100, rotation: 0}, "Stellen", "staff-1"))
+            .resolves.toHaveProperty("placements.length", 2);
+        await expect(layoutService.placeTable(layout.id, b.id, {zoneId: innen.id, x: 100, y: 180, rotation: 0}, "Stellen", "staff-1"))
+            .resolves.toHaveProperty("placements.length", 2);
+    });
+
+    it("allows tables at the same coordinates in different zones", async () => {
+        const {layoutService, layout, innen, terrasse, a, b} = await setupGeometry();
+        await layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x: 50, y: 50, rotation: 0}, "Stellen", "staff-1");
+
+        await expect(layoutService.placeTable(layout.id, b.id, {zoneId: terrasse.id, x: 50, y: 50, rotation: 0}, "Stellen", "staff-1"))
+            .resolves.toHaveProperty("placements.length", 2);
+    });
+
+    it("allows swapping two tables in one updatePlacements call", async () => {
+        const {layoutService, layout, innen, a, b} = await setupGeometry();
+        await layoutService.updatePlacements(layout.id, {
+            placements: [
+                {tableId: a.id, placement: {zoneId: innen.id, x: 0, y: 0, rotation: 0}},
+                {tableId: b.id, placement: {zoneId: innen.id, x: 200, y: 0, rotation: 0}}
+            ],
+            reason: "Stellen"
+        }, "staff-1");
+
+        const swapped = await layoutService.updatePlacements(layout.id, {
+            placements: [
+                {tableId: a.id, placement: {zoneId: innen.id, x: 200, y: 0, rotation: 0}},
+                {tableId: b.id, placement: {zoneId: innen.id, x: 0, y: 0, rotation: 0}}
+            ],
+            reason: "Tauschen"
+        }, "staff-1");
+
+        expect(swapped.placements).toEqual(expect.arrayContaining([
+            {tableId: a.id, zoneId: innen.id, x: 200, y: 0, rotation: 0},
+            {tableId: b.id, zoneId: innen.id, x: 0, y: 0, rotation: 0}
+        ]));
+    });
+
+    it("allows unplacing table A and placing table B at A's old coordinates in one call", async () => {
+        const {layoutService, layout, innen, a, b} = await setupGeometry();
+        await layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x: 100, y: 100, rotation: 0}, "Stellen", "staff-1");
+
+        const updated = await layoutService.updatePlacements(layout.id, {
+            placements: [
+                {tableId: a.id, placement: null},
+                {tableId: b.id, placement: {zoneId: innen.id, x: 100, y: 100, rotation: 0}}
+            ],
+            reason: "Ersetzen"
+        }, "staff-1");
+
+        expect(updated.placements).toEqual([{tableId: b.id, zoneId: innen.id, x: 100, y: 100, rotation: 0}]);
+    });
+
+    it("rejects moving table A onto an unchanged table B with 400 and stores nothing", async () => {
+        const {layoutStore, layoutService, layout, innen, a, b} = await setupGeometry();
+        await layoutService.updatePlacements(layout.id, {
+            placements: [
+                {tableId: a.id, placement: {zoneId: innen.id, x: 0, y: 0, rotation: 0}},
+                {tableId: b.id, placement: {zoneId: innen.id, x: 300, y: 0, rotation: 0}}
+            ],
+            reason: "Stellen"
+        }, "staff-1");
+        const before = (await layoutStore.getEventsById(layout.id)).length;
+
+        await expect(layoutService.placeTable(layout.id, a.id, {zoneId: innen.id, x: 320, y: 0, rotation: 0}, "Umstellen", "staff-1"))
+            .rejects.toThrow("overlaps table " + b.id);
+
+        expect(await layoutStore.getEventsById(layout.id)).toHaveLength(before);
+    });
+});

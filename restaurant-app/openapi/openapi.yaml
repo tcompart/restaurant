@@ -915,7 +915,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/LayoutResponse"
         "400":
-          description: Invalid request, or an unknown table or zone is referenced (plain text `Bad request.`).
+          description: "Invalid request, an unknown table or zone is referenced, a table does not lie completely inside its zone, or tables overlap in the same zone in the resulting layout (plain text `Bad request.`)."
           content:
             text/plain:
               schema:
