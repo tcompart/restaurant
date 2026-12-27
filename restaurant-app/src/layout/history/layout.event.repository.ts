@@ -1,6 +1,6 @@
 import {Prisma, PrismaClient, LayoutHistory} from "@prisma/client";
 import {LayoutCreatedPayload, LayoutHistoryEvent, TablePlacedPayload} from "./layout.event";
-import {isRotation} from "../layout";
+import {isRotation, Rotation} from "../layout";
 import {createPrismaClient} from "../../prisma/client";
 import {LayoutConcurrencyError, LayoutNotFoundError} from "../../error/errorHandling";
 
@@ -210,18 +210,54 @@ type LayoutHistoryRow = Pick<LayoutHistory,
     payload: Prisma.JsonValue | null;
 };
 
-function textOrDefault(value: unknown, fallback: string): string {
-    return typeof value === "string" ? value : fallback;
+function invalidField(eventType: string, layoutId: string, field: string, expectation: string): Error {
+    return new Error("Invalid " + eventType + " event for layout " + layoutId + ": " + field + " " + expectation);
 }
 
-function booleanOrDefault(value: unknown, fallback: boolean): boolean {
-    return typeof value === "boolean" ? value : fallback;
+function requireText(value: unknown, eventType: string, layoutId: string, field: string): string {
+    if (typeof value !== "string" || value.trim() === "") {
+        throw invalidField(eventType, layoutId, field, "must be a non-blank string");
+    }
+    return value;
 }
 
-/**
- * JSON payloads store `Date` values as ISO strings. Converts ISO strings (or `Date` instances)
- * back into valid `Date` objects; returns `undefined` for missing or invalid values.
- */
+function requireBoolean(value: unknown, eventType: string, layoutId: string, field: string): boolean {
+    if (typeof value !== "boolean") {
+        throw invalidField(eventType, layoutId, field, "must be a boolean");
+    }
+    return value;
+}
+
+function requireDate(value: unknown, eventType: string, layoutId: string, field: string): Date {
+    const date = toDateOrUndefined(value);
+    if (!date) {
+        throw invalidField(eventType, layoutId, field, "must be a valid date");
+    }
+    return date;
+}
+
+/** Optional dates may be absent or null; any other value must be a valid date. */
+export function optionalDate(value: unknown, eventType: string, layoutId: string, field: string): Date | undefined {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+    return requireDate(value, eventType, layoutId, field);
+}
+
+function requireCoordinate(value: unknown, layoutId: string, field: string): number {
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw invalidField("TABLE_PLACED", layoutId, field, "must be a finite number");
+    }
+    return value;
+}
+
+function requireRotation(value: unknown, layoutId: string): Rotation {
+    if (!isRotation(value)) {
+        throw invalidField("TABLE_PLACED", layoutId, "rotation", "must be one of 0, 90, 180 or 270");
+    }
+    return value;
+}
+
 export function toDateOrUndefined(value: unknown): Date | undefined {
     if (value instanceof Date) {
         return Number.isNaN(value.getTime()) ? undefined : new Date(value);
@@ -234,28 +270,23 @@ export function toDateOrUndefined(value: unknown): Date | undefined {
 }
 
 function toCreatedPayload(layoutId: string, payload: Record<string, unknown>): LayoutCreatedPayload {
-    const activeFrom = toDateOrUndefined(payload.activeFrom);
-    const activeUntil = toDateOrUndefined(payload.activeUntil);
+    const activeUntil = optionalDate(payload.activeUntil, "LAYOUT_CREATED", layoutId, "activeUntil");
     return {
-        layoutId: textOrDefault(payload.layoutId, layoutId),
-        name: textOrDefault(payload.name, ""),
-        isActive: booleanOrDefault(payload.isActive, true),
-        activeFrom: activeFrom ?? new Date(0),
+        layoutId: payload.layoutId === undefined ? layoutId : requireText(payload.layoutId, "LAYOUT_CREATED", layoutId, "layoutId"),
+        name: requireText(payload.name, "LAYOUT_CREATED", layoutId, "name"),
+        isActive: requireBoolean(payload.isActive, "LAYOUT_CREATED", layoutId, "isActive"),
+        activeFrom: requireDate(payload.activeFrom, "LAYOUT_CREATED", layoutId, "activeFrom"),
         ...(activeUntil ? {activeUntil} : {})
     };
 }
 
-function coordinateOrDefault(value: unknown, fallback: number): number {
-    return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
-function toPlacedPayload(payload: Record<string, unknown>): TablePlacedPayload {
+function toPlacedPayload(layoutId: string, payload: Record<string, unknown>): TablePlacedPayload {
     return {
-        tableId: textOrDefault(payload.tableId, ""),
-        zoneId: textOrDefault(payload.zoneId, ""),
-        x: coordinateOrDefault(payload.x, 0),
-        y: coordinateOrDefault(payload.y, 0),
-        rotation: isRotation(payload.rotation) ? payload.rotation : 0
+        tableId: requireText(payload.tableId, "TABLE_PLACED", layoutId, "tableId"),
+        zoneId: requireText(payload.zoneId, "TABLE_PLACED", layoutId, "zoneId"),
+        x: requireCoordinate(payload.x, layoutId, "x"),
+        y: requireCoordinate(payload.y, layoutId, "y"),
+        rotation: requireRotation(payload.rotation, layoutId)
     };
 }
 
@@ -277,8 +308,8 @@ export function toDomainLayoutEvent(row: LayoutHistoryRow): LayoutHistoryEvent {
                 ...common,
                 eventType: "LAYOUT_RENAMED",
                 payload: {
-                    oldName: textOrDefault(payload.oldName, ""),
-                    newName: textOrDefault(payload.newName, "")
+                    oldName: requireText(payload.oldName, "LAYOUT_RENAMED", row.layoutId, "oldName"),
+                    newName: requireText(payload.newName, "LAYOUT_RENAMED", row.layoutId, "newName")
                 }
             };
         case "LAYOUT_ACTIVATED":
@@ -286,9 +317,9 @@ export function toDomainLayoutEvent(row: LayoutHistoryRow): LayoutHistoryEvent {
         case "LAYOUT_DEACTIVATED":
             return {...common, eventType: "LAYOUT_DEACTIVATED", payload: {isActive: false}};
         case "TABLE_PLACED":
-            return {...common, eventType: "TABLE_PLACED", payload: toPlacedPayload(payload)};
+            return {...common, eventType: "TABLE_PLACED", payload: toPlacedPayload(row.layoutId, payload)};
         case "TABLE_UNPLACED":
-            return {...common, eventType: "TABLE_UNPLACED", payload: {tableId: textOrDefault(payload.tableId, "")}};
+            return {...common, eventType: "TABLE_UNPLACED", payload: {tableId: requireText(payload.tableId, "TABLE_UNPLACED", row.layoutId, "tableId")}};
         default:
             throw new Error(`Unknown layout event type: ${row.eventType}`);
     }

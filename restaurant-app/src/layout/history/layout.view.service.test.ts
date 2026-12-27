@@ -59,6 +59,35 @@ describe("LayoutViewService", () => {
             expect(layout.activeUntil).toEqual(activeUntil);
         });
 
+        it.each([undefined, null, "not-a-date", new Date("invalid"),  {}])(
+            "rejects LAYOUT_CREATED with missing or invalid activeFrom %p instead of using 1970-01-01",
+            value => {
+                const event = created("layout-1");
+                const malformed = {...event, payload: {...event.payload, activeFrom: value as unknown as Date}};
+
+                expect(() => applyLayoutEvent(undefined, malformed))
+                    .toThrow("Invalid LAYOUT_CREATED event for layout layout-1: activeFrom must be a valid date");
+            }
+        );
+
+        it.each(["not-a-date", new Date("invalid"), ""] )(
+            "rejects LAYOUT_CREATED with invalid activeUntil %p instead of ignoring it",
+            value => {
+                const event = created("layout-1");
+                const malformed = {...event, payload: {...event.payload, activeUntil: value as unknown as Date}};
+
+                expect(() => applyLayoutEvent(undefined, malformed))
+                    .toThrow("Invalid LAYOUT_CREATED event for layout layout-1: activeUntil must be a valid date");
+            }
+        );
+
+        it("treats a null activeUntil as absent", () => {
+            const event = created("layout-1");
+            const withNull = {...event, payload: {...event.payload, activeUntil: null as unknown as Date}};
+
+            expect("activeUntil" in applyLayoutEvent(undefined, withNull)).toBe(false);
+        });
+
         it("applies rename, deactivation and activation", () => {
             const layout = replayLayouts([
                 created("layout-1", "Wochenende", activeUntil),

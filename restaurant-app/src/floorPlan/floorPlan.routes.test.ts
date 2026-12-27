@@ -12,6 +12,8 @@ import {TableDto} from "../table/table";
 import {InMemoryLayoutEventStore} from "../layout/history/layout.event.repository";
 import {LayoutViewService} from "../layout/history/layout.view.service";
 import LayoutService from "../layout/layout.service";
+import {createTablePlacedEvent} from "../layout/history/layout.event";
+import FloorPlanService from "./floorPlanService";
 import {createQueryRequest, createResponse, sentJson} from "../http/http.test.fixture";
 
 describe("floorPlan routes", () => {
@@ -110,6 +112,27 @@ describe("floorPlan routes", () => {
         expect(body.layoutId).toBeUndefined();
         expect(body.zones).toHaveLength(1);
         expect(body.zones[0].tables).toEqual([]);
+    });
+
+    test("responds with 500 when the layout references a missing table", async () => {
+        const {innen, weekend} = await seed();
+        await layoutStore.append([createTablePlacedEvent(weekend.id, "staff-1", new Date(), {
+            tableId: "ghost-table", zoneId: innen.id, x: 10, y: 10, rotation: 0
+        }, "Import")]);
+        const res = createResponse();
+
+        await getFloorPlanRoute()(createQueryRequest({}), res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+    });
+
+    test("responds with 500 when the service throws an unexpected error", async () => {
+        jest.spyOn(FloorPlanService.prototype, "getFloorPlan").mockRejectedValueOnce(new Error("unexpected"));
+        const res = createResponse();
+
+        await getFloorPlanRoute()(createQueryRequest({}), res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
     });
 
     describe("layoutIdFromQuery", () => {

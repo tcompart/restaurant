@@ -4,6 +4,7 @@ import {InMemoryZoneEventStore} from "../zone/history/zone.event.repository";
 import {ZoneViewService} from "../zone/history/zone.view.service";
 import {LayoutNotFoundError} from "../error/errorHandling";
 import {InMemoryLayoutEventStore} from "../layout/history/layout.event.repository";
+import {createTablePlacedEvent} from "../layout/history/layout.event";
 import {LayoutViewService} from "../layout/history/layout.view.service";
 import LayoutService from "../layout/layout.service";
 import {InMemoryEventStore} from "../table/history/event.repository";
@@ -51,7 +52,7 @@ describe("FloorPlan vertical slice (zones, tables, layouts, placements)", () => 
         const terrasse = await zoneService.createZone({name: "Terrasse", width: 500, depth: 400}, "staff-1");
         const t1 = await tableService.createTable(new TableDto({name: "T1", shape: "square", minCapacity: 2, maxCapacity: 4}));
         const t2 = await tableService.createTable(new TableDto({name: "T2", shape: "square", minCapacity: 2, maxCapacity: 4}));
-        return {floorPlanService, layoutService, innen, terrasse, t1, t2};
+        return {floorPlanService, layoutService, zoneService, tableService, layoutStore, innen, terrasse, t1, t2};
     }
 
     it("falls back to empty zone tables and all tables unplaced when no layout exists", async () => {
@@ -124,5 +125,70 @@ describe("FloorPlan vertical slice (zones, tables, layouts, placements)", () => 
         const explicit = await floorPlanService.getFloorPlan(silvester.id, new Date("2030-12-30T12:00:00.000Z"));
         expect(explicit.layoutId).toBe(silvester.id);
         await expect(floorPlanService.getFloorPlan("missing")).rejects.toThrow(LayoutNotFoundError);
+    });
+
+    it("fails when the layout references a table that does not exist", async () => {
+        const {floorPlanService, layoutService, layoutStore, innen} = await setup();
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: true}, "staff-1");
+        await layoutStore.append([createTablePlacedEvent(layout.id, "staff-1", new Date(), {
+            tableId: "ghost-table", zoneId: innen.id, x: 10, y: 10, rotation: 0
+        }, "Import")]);
+
+        await expect(floorPlanService.getFloorPlan()).rejects
+            .toThrow("Layout " + layout.id + " references missing table ghost-table");
+        await expect(floorPlanService.getFloorPlan(layout.id)).rejects
+            .toThrow("Layout " + layout.id + " references missing table ghost-table");
+    });
+
+    it("reflects a renamed table for placed and unplaced tables", async () => {
+        const {floorPlanService, layoutService, tableService, innen, t1, t2} = await setup();
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: true}, "staff-1");
+        await layoutService.placeTable(layout.id, t1.id, {zoneId: innen.id, x: 100, y: 150, rotation: 0}, "Stellen", "staff-1");
+
+        await tableService.updateTable(t1.id, {name: "Stammtisch", isActive: true, reason: "Umbenennung"});
+        await tableService.updateTable(t2.id, {name: "Fensterplatz", isActive: true, reason: "Umbenennung"});
+        const floorPlan = await floorPlanService.getFloorPlan();
+
+        expect(floorPlan.zones.find(zone => zone.id === innen.id)?.tables)
+            .toEqual([expect.objectContaining({tableId: t1.id, name: "Stammtisch"})]);
+        expect(floorPlan.unplacedTables).toEqual([expect.objectContaining({id: t2.id, name: "Fensterplatz"})]);
+    });
+
+    it("returns custom table dimensions for placed and unplaced tables", async () => {
+        const {floorPlanService, layoutService, tableService, innen} = await setup();
+        const round = await tableService.createTable(new TableDto({
+            name: "Rund", shape: "round", minCapacity: 4, maxCapacity: 8, width: 110, depth: 110, height: 75
+        }));
+        const rectangle = await tableService.createTable(new TableDto({
+            name: "Lang", shape: "rectangle", minCapacity: 6, maxCapacity: 10, width: 140, depth: 90, height: 78
+        }));
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: true}, "staff-1");
+        await layoutService.placeTable(layout.id, round.id, {zoneId: innen.id, x: 50, y: 50, rotation: 0}, "Stellen", "staff-1");
+
+        const floorPlan = await floorPlanService.getFloorPlan();
+
+        expect(floorPlan.zones.find(zone => zone.id === innen.id)?.tables).toEqual([
+            expect.objectContaining({tableId: round.id, shape: "round", width: 110, depth: 110, height: 75})
+        ]);
+        expect(floorPlan.unplacedTables).toContainEqual(
+            expect.objectContaining({id: rectangle.id, shape: "rectangle", width: 140, depth: 90, height: 78})
+        );
+    });
+
+    it("keeps inactive zones and inactive placed and unplaced tables with isActive false", async () => {
+        const {floorPlanService, layoutService, zoneService, tableService, innen, terrasse, t1, t2} = await setup();
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, isActive: true}, "staff-1");
+        await layoutService.placeTable(layout.id, t1.id, {zoneId: innen.id, x: 100, y: 150, rotation: 0}, "Stellen", "staff-1");
+
+        await zoneService.updateZone(terrasse.id, {name: "Terrasse", width: 500, depth: 400, isActive: false, reason: "Winterpause"}, "staff-1");
+        await tableService.updateTable(t1.id, {name: "T1", isActive: false, reason: "Reparatur"});
+        await tableService.updateTable(t2.id, {name: "T2", isActive: false, reason: "Reparatur"});
+        const floorPlan = await floorPlanService.getFloorPlan();
+
+        expect(floorPlan.zones.find(zone => zone.id === terrasse.id)).toMatchObject({id: terrasse.id, isActive: false});
+        expect(floorPlan.zones.find(zone => zone.id === innen.id)).toMatchObject({id: innen.id, isActive: true});
+        expect(floorPlan.zones.find(zone => zone.id === innen.id)?.tables)
+            .toEqual([expect.objectContaining({tableId: t1.id, isActive: false})]);
+        expect(floorPlan.unplacedTables).toEqual([expect.objectContaining({id: t2.id, isActive: false})]);
     });
 });

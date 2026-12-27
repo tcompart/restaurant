@@ -387,27 +387,41 @@ describe("LayoutEventRepository", () => {
             expect("activeUntil" in event.payload).toBe(false);
         });
 
-        test("applies payload fallbacks for missing or invalid created payload fields", () => {
+        test.each([
+            ["missing name", {isActive: true, activeFrom: "2030-01-04T00:00:00.000Z"}, "name must be a non-blank string"],
+            ["blank name", {name: "   ", isActive: true, activeFrom: "2030-01-04T00:00:00.000Z"}, "name must be a non-blank string"],
+            ["non-string name", {name: 7, isActive: true, activeFrom: "2030-01-04T00:00:00.000Z"}, "name must be a non-blank string"],
+            ["missing isActive", {name: "Standard", activeFrom: "2030-01-04T00:00:00.000Z"}, "isActive must be a boolean"],
+            ["non-boolean isActive", {name: "Standard", isActive: "yes", activeFrom: "2030-01-04T00:00:00.000Z"}, "isActive must be a boolean"],
+            ["missing activeFrom", {name: "Standard", isActive: true}, "activeFrom must be a valid date"],
+            ["invalid activeFrom", {name: "Standard", isActive: true, activeFrom: "not-a-date"}, "activeFrom must be a valid date"],
+            ["invalid activeUntil", {name: "Standard", isActive: true, activeFrom: "2030-01-04T00:00:00.000Z", activeUntil: "also-invalid"}, "activeUntil must be a valid date"],
+            ["blank payload layoutId", {layoutId: "", name: "Standard", isActive: true, activeFrom: "2030-01-04T00:00:00.000Z"}, "layoutId must be a non-blank string"]
+        ])("rejects LAYOUT_CREATED with %s instead of applying defaults", (_label, payload, detail) => {
+            expect(() => toDomainLayoutEvent({...row, eventType: "LAYOUT_CREATED", payload: payload as any}))
+                .toThrow("Invalid LAYOUT_CREATED event for layout layout-1: " + detail);
+        });
+
+        test("rejects a LAYOUT_CREATED row without payload", () => {
+            expect(() => toDomainLayoutEvent({...row, eventType: "LAYOUT_CREATED", payload: null}))
+                .toThrow("Invalid LAYOUT_CREATED event for layout layout-1: name must be a non-blank string");
+        });
+
+        test("uses the row layoutId when the LAYOUT_CREATED payload has none", () => {
             const event = toDomainLayoutEvent({
                 ...row,
                 eventType: "LAYOUT_CREATED",
-                payload: {name: 7, activeFrom: "not-a-date", activeUntil: "also-invalid"},
-                reason: null
+                payload: {name: "Standard", isActive: true, activeFrom: "2030-01-04T00:00:00.000Z", activeUntil: null}
             });
 
-            expect(event).toEqual({
-                ...row,
-                reason: undefined,
-                eventType: "LAYOUT_CREATED",
-                payload: {layoutId: "layout-1", name: "", isActive: true, activeFrom: new Date(0)}
-            });
+            expect(event.payload).toEqual({layoutId: "layout-1", name: "Standard", isActive: true, activeFrom});
         });
 
-        test("maps renamed, activated and deactivated events and applies fallbacks", () => {
+        test("maps renamed, activated and deactivated events", () => {
             const renamed = toDomainLayoutEvent({
                 ...row,
                 eventType: "LAYOUT_RENAMED",
-                payload: {oldName: "Wochenende", newName: 5}
+                payload: {oldName: "Wochenende", newName: "Silvester"}
             });
             const activated = toDomainLayoutEvent({...row, eventType: "LAYOUT_ACTIVATED", payload: null});
             const deactivated = toDomainLayoutEvent({
@@ -416,9 +430,20 @@ describe("LayoutEventRepository", () => {
                 payload: {isActive: false, note: "ignored"}
             });
 
-            expect(renamed).toMatchObject({eventType: "LAYOUT_RENAMED", payload: {oldName: "Wochenende", newName: ""}});
+            expect(renamed).toMatchObject({eventType: "LAYOUT_RENAMED", payload: {oldName: "Wochenende", newName: "Silvester"}});
             expect(activated).toMatchObject({eventType: "LAYOUT_ACTIVATED", payload: {isActive: true}});
             expect(deactivated).toMatchObject({eventType: "LAYOUT_DEACTIVATED", payload: {isActive: false}});
+        });
+
+        test.each([
+            [{newName: "Silvester"}, "oldName"],
+            [{oldName: "Wochenende"}, "newName"],
+            [{oldName: "Wochenende", newName: " "}, "newName"],
+            [{oldName: 5, newName: "Silvester"}, "oldName"],
+            [null, "oldName"]
+        ])("rejects LAYOUT_RENAMED with invalid names %p", (payload, field) => {
+            expect(() => toDomainLayoutEvent({...row, eventType: "LAYOUT_RENAMED", payload: payload as any}))
+                .toThrow("Invalid LAYOUT_RENAMED event for layout layout-1: " + field + " must be a non-blank string");
         });
 
         test("rejects unknown layout event types", () => {
@@ -471,22 +496,37 @@ describe("toDomainLayoutEvent table placements", () => {
         });
     });
 
-    test("applies fallbacks for invalid TABLE_PLACED payloads", () => {
-        const event = toDomainLayoutEvent({
-            ...row,
-            eventType: "TABLE_PLACED",
-            payload: {tableId: 5, x: "10", rotation: 45}
-        });
+    const placed = {tableId: "table-1", zoneId: "zone-1", x: 120, y: 200, rotation: 270};
 
-        expect(event.payload).toEqual({tableId: "", zoneId: "", x: 0, y: 0, rotation: 0});
+    test.each([
+        ["missing tableId", {...placed, tableId: undefined}, "tableId must be a non-blank string"],
+        ["non-string tableId", {...placed, tableId: 5}, "tableId must be a non-blank string"],
+        ["missing zoneId", {...placed, zoneId: undefined}, "zoneId must be a non-blank string"],
+        ["blank zoneId", {...placed, zoneId: ""}, "zoneId must be a non-blank string"],
+        ["missing x", {...placed, x: undefined}, "x must be a finite number"],
+        ["non-numeric x", {...placed, x: "10"}, "x must be a finite number"],
+        ["non-finite y", {...placed, y: Number.POSITIVE_INFINITY}, "y must be a finite number"],
+        ["missing y", {...placed, y: null}, "y must be a finite number"],
+        ["invalid rotation", {...placed, rotation: 45}, "rotation must be one of 0, 90, 180 or 270"],
+        ["missing rotation", {...placed, rotation: undefined}, "rotation must be one of 0, 90, 180 or 270"]
+    ])("rejects TABLE_PLACED with %s instead of applying defaults", (_label, payload, detail) => {
+        expect(() => toDomainLayoutEvent({...row, eventType: "TABLE_PLACED", payload: payload as any}))
+            .toThrow("Invalid TABLE_PLACED event for layout layout-1: " + detail);
     });
 
     test("maps TABLE_UNPLACED rows", () => {
         const event = toDomainLayoutEvent({...row, eventType: "TABLE_UNPLACED", payload: {tableId: "table-1"}});
 
         expect(event).toEqual({...row, eventType: "TABLE_UNPLACED", payload: {tableId: "table-1"}});
-        expect(toDomainLayoutEvent({...row, eventType: "TABLE_UNPLACED", payload: null}).payload).toEqual({tableId: ""});
     });
+
+    test.each([{}, {tableId: ""}, {tableId: 5}, null])(
+        "rejects TABLE_UNPLACED without a valid tableId %p",
+        payload => {
+            expect(() => toDomainLayoutEvent({...row, eventType: "TABLE_UNPLACED", payload: payload as any}))
+                .toThrow("Invalid TABLE_UNPLACED event for layout layout-1: tableId must be a non-blank string");
+        }
+    );
 
     test("persists and reads placement events through the in-memory store", async () => {
         const store = new InMemoryLayoutEventStore();

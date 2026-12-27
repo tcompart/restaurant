@@ -1,16 +1,24 @@
 import {Layout} from "../layout";
-import {LayoutHistoryEvent} from "./layout.event";
-import {LayoutEventStore, toDateOrUndefined} from "./layout.event.repository";
+import {LayoutCreatedEvent, LayoutHistoryEvent} from "./layout.event";
+import {LayoutEventStore, optionalDate, toDateOrUndefined} from "./layout.event.repository";
 import {LayoutNotFoundError} from "../../error/errorHandling";
+
+function requireActiveFrom(event: LayoutCreatedEvent): Date {
+    const activeFrom = toDateOrUndefined(event.payload.activeFrom);
+    if (!activeFrom) {
+        throw new Error("Invalid LAYOUT_CREATED event for layout " + event.layoutId + ": activeFrom must be a valid date");
+    }
+    return activeFrom;
+}
 
 export function applyLayoutEvent(layout: Layout | undefined, event: LayoutHistoryEvent): Layout {
     if (event.eventType === "LAYOUT_CREATED") {
-        const activeUntil = toDateOrUndefined(event.payload.activeUntil);
+        const activeUntil = optionalDate(event.payload.activeUntil, "LAYOUT_CREATED", event.layoutId, "activeUntil");
         return {
             id: event.layoutId,
             name: event.payload.name,
             isActive: event.payload.isActive,
-            activeFrom: toDateOrUndefined(event.payload.activeFrom) ?? new Date(0),
+            activeFrom: requireActiveFrom(event),
             ...(activeUntil ? {activeUntil} : {}),
             placements: []
         };
