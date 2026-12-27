@@ -101,6 +101,12 @@ function validateNewTable(table: Table): void {
     if (!isTableSetupStatus(table.setupStatus)) {
         throw new Error(`Unsupported table setup status: ${table.setupStatus}`);
     }
+    if (![table.width, table.depth, table.height].every(value => Number.isSafeInteger(value) && value > 0)) {
+        throw new Error("Table dimensions must be positive integers in cm");
+    }
+    if (table.shape === "round" && table.width !== table.depth) {
+        throw new Error("Round tables must have equal width and depth");
+    }
 }
 
 export default class TableService {
@@ -123,6 +129,9 @@ export default class TableService {
             id: table.id,
             name: table.name,
             shape: table.shape,
+            width: table.width,
+            depth: table.depth,
+            height: table.height,
             minCapacity: table.minCapacity,
             maxCapacity: table.maxCapacity,
             communityTable: table.isCommunityTable,

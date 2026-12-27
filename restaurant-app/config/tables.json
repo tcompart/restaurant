@@ -3,6 +3,9 @@
     {
       "name": "Standard",
       "shape": "unspecified",
+      "width": 80,
+      "depth": 80,
+      "height": 75,
       "minCapacity": 1,
       "maxCapacity": 10,
       "quantity": 1,

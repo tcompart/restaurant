@@ -4,6 +4,7 @@ import {createPrismaClient} from "../prisma/client";
 import {DatabaseEventRepository} from "./history/event.repository";
 import {TableViewService} from "./history/table.view.service";
 import {deleteAllTables, saveTable} from "./table.test.fixture";
+import {createTableCreatedEvent} from "./history/event";
 
 // This suite is destructive and therefore relies on the isolated integration-test database.
 describe("database table inventory initialization", () => {
@@ -45,6 +46,18 @@ describe("database table inventory initialization", () => {
         await saveTable(eventStore, new TableDto({minCapacity: 1, maxCapacity: 2, name: "Bestand"}));
         await service.initializeTables([new TableDto({minCapacity: 1, maxCapacity: 4, name: "Import"})]);
         expect(await view.getAllTables()).toMatchObject([{name: "Bestand"}]);
+    });
+
+    test("replays legacy dimensions and persists explicit dimensions in PostgreSQL", async () => {
+        await eventStore.append([createTableCreatedEvent("legacy-qa", "system", new Date(), {
+            name: "Rund", shape: "round", minCapacity: 1, maxCapacity: 4,
+            communityTable: false, isActive: true, setupStatus: "UNKNOWN"
+        })]);
+        const custom = new TableDto({name: "Individuell", shape: "rectangle", width: 150, depth: 90, height: 74});
+        await saveTable(eventStore, custom);
+
+        expect(await view.getTableById("legacy-qa")).toMatchObject({width: 100, depth: 100, height: 75});
+        expect(await view.getTableById(custom.id)).toMatchObject({width: 150, depth: 90, height: 74});
     });
 
     test("rejects an invalid import completely", async () => {

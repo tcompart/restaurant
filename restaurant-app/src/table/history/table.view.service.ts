@@ -10,6 +10,9 @@ function withChanges(table: Table, changes: Partial<TableDtoProps>): TableDto {
         id: table.id,
         name: table.name,
         shape: table.shape,
+        width: table.width,
+        depth: table.depth,
+        height: table.height,
         minCapacity: table.minCapacity,
         maxCapacity: table.maxCapacity,
         communityTable: table.isCommunityTable,
@@ -21,6 +24,14 @@ function withChanges(table: Table, changes: Partial<TableDtoProps>): TableDto {
 
 export function applyEvent(table: Table | undefined, event: TableHistoryEvent): Table {
     if (event.eventType === "TABLE_CREATED") {
+        const {width, depth, height, shape} = event.payload;
+        const dimensions = [width, depth, height];
+        const present = dimensions.filter(value => value !== undefined).length;
+        if (present !== 0 && (present !== 3
+            || !dimensions.every(value => typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+            || (shape === "round" && width !== depth))) {
+            throw new Error(`Invalid dimensions in TABLE_CREATED for table ${event.tableId}`);
+        }
         return new TableDto({...event.payload, id: event.tableId});
     }
     if (!table) {
