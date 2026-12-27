@@ -11,7 +11,7 @@ import {
 } from "./history/layout.event";
 import {LayoutEventStore, toDateOrUndefined} from "./history/layout.event.repository";
 import {LayoutView, LayoutViewService} from "./history/layout.view.service";
-import {BadRequest} from "../error/errorHandling";
+import {BadRequest, LayoutConcurrencyError} from "../error/errorHandling";
 import {TableView} from "../table/history/table.view.service";
 import {ZoneView} from "../zone/history/zone.view.service";
 
@@ -48,8 +48,8 @@ export type UpdatePlacementsCommand = {
 
 const MAX_TEXT_LENGTH = 255;
 
-function validateText(value: string | undefined, field: string): string {
-    const trimmed = value?.trim() ?? "";
+function validateText(value: unknown, field: string): string {
+    const trimmed = typeof value === "string" ? value.trim() : "";
     if (trimmed === "") {
         throw new BadRequest(`${field} is required`, "400");
     }
@@ -57,6 +57,12 @@ function validateText(value: string | undefined, field: string): string {
         throw new BadRequest(`${field} must not exceed ${MAX_TEXT_LENGTH} characters`, "400");
     }
     return trimmed;
+}
+
+function assertUnchanged(layoutId: string, expectedVersion: number, currentVersion: number): void {
+    if (expectedVersion !== currentVersion) {
+        throw new LayoutConcurrencyError(layoutId);
+    }
 }
 
 function validateDate(value: Date | string | undefined | null, field: string): Date {
@@ -207,16 +213,9 @@ export default class LayoutService {
         const reason = validateText(command.reason, "Reason");
         const changes = validatePlacementChanges(command.placements);
         await this.assertPlacementTargetsExist(changes);
-
-        return this.eventStore.withLockedLayouts([layoutId], async lockedStore => {
-            const lockedView = new LayoutViewService(lockedStore);
-            const {layout, version} = await lockedView.getLayoutWithVersion(layoutId);
-            const events = decidePlacementEvents(layout, changes, reason, createdBy, new Date());
-            if (events.length > 0) {
-                await lockedStore.append(events, version);
-            }
-            return lockedView.getLayoutById(layoutId);
-        });
+        const {layout, version} = await this.layoutView.getLayoutById(layoutId);
+        const events = decidePlacementEvents(layout, changes, reason, createdBy, new Date());
+        return this.commitChanges(layoutId, version, events);
     }
 
     async placeTable(
@@ -243,7 +242,7 @@ export default class LayoutService {
         if (command.isActive !== undefined && typeof command.isActive !== "boolean") {
             throw new BadRequest("isActive must be a boolean", "400");
         }
-        const isActive = command.isActive ?? true;
+        const isActive = command.isActive ?? false;
 
         const layoutId = crypto.randomUUID();
         const event = createLayoutCreatedEvent(layoutId, createdBy, new Date(), {
@@ -265,15 +264,9 @@ export default class LayoutService {
         }
 
         const normalized: UpdateLayoutCommand = {...command, name, reason};
-        return this.eventStore.withLockedLayouts([layoutId], async lockedStore => {
-            const lockedView = new LayoutViewService(lockedStore);
-            const {layout, version} = await lockedView.getLayoutWithVersion(layoutId);
-            const events = decideUpdateEvents(layout, normalized, createdBy, new Date());
-            if (events.length > 0) {
-                await lockedStore.append(events, version);
-            }
-            return lockedView.getLayoutById(layoutId);
-        });
+        const {layout, version} = await this.layoutView.getLayoutById(layoutId);
+        const events = decideUpdateEvents(layout, normalized, createdBy, new Date());
+        return this.commitChanges(layoutId, version, events);
     }
 
     async getAllLayouts(): Promise<Layout[]> {
@@ -281,6 +274,18 @@ export default class LayoutService {
     }
 
     async getLayoutById(layoutId: string): Promise<Layout> {
-        return this.layoutView.getLayoutById(layoutId);
+        return (await this.layoutView.getLayoutById(layoutId)).layout;
+    }
+
+    private async commitChanges(layoutId: string, version: number, events: LayoutHistoryEvent[]): Promise<Layout> {
+        return this.eventStore.withLockedLayouts([layoutId], async lockedStore => {
+            const lockedView = new LayoutViewService(lockedStore);
+            const current = await lockedView.getLayoutById(layoutId);
+            assertUnchanged(layoutId, version, current.version);
+            if (events.length > 0) {
+                await lockedStore.append(events, version);
+            }
+            return (await lockedView.getLayoutById(layoutId)).layout;
+        });
     }
 }

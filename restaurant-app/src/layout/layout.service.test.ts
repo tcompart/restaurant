@@ -20,7 +20,7 @@ describe("LayoutService", () => {
         return {layoutStore, layoutService};
     }
 
-    it("creates an active layout and records LAYOUT_CREATED with actor", async () => {
+    it("creates an inactive layout and records LAYOUT_CREATED with actor", async () => {
         const {layoutStore, layoutService} = createService();
 
         const created = await layoutService.createLayout({
@@ -29,14 +29,14 @@ describe("LayoutService", () => {
             activeUntil
         }, "staff-1");
 
-        expect(created).toEqual({id: created.id, name: "Wochenende", isActive: true, activeFrom, activeUntil, placements: []});
+        expect(created).toEqual({id: created.id, name: "Wochenende", isActive: false, activeFrom, activeUntil, placements: []});
         const events = await layoutStore.getEventsById(created.id);
         expect(events).toHaveLength(1);
         expect(events[0]).toMatchObject({
             eventType: "LAYOUT_CREATED",
             createdBy: "staff-1",
             version: 1,
-            payload: {layoutId: created.id, name: "Wochenende", isActive: true, activeFrom, activeUntil}
+            payload: {layoutId: created.id, name: "Wochenende", isActive: false, activeFrom, activeUntil}
         });
     });
 
@@ -91,7 +91,7 @@ describe("LayoutService", () => {
 
     it("records only changed aspects as events when updating a layout", async () => {
         const {layoutStore, layoutService} = createService();
-        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, activeUntil}, "staff-1");
+        const layout = await layoutService.createLayout({name: "Wochenende", activeFrom, activeUntil, isActive: true}, "staff-1");
 
         const updated = await layoutService.updateLayout(layout.id, {
             name: "Silvester",
@@ -126,7 +126,7 @@ describe("LayoutService", () => {
 
         await layoutService.updateLayout(layout.id, {
             name: " Terrasse ",
-            isActive: true,
+            isActive: false,
             reason: "Prüfung"
         }, "staff-1");
 

@@ -122,30 +122,14 @@ describe("LayoutViewService", () => {
             await expect(view.getAllLayouts()).resolves.toEqual([]);
         });
 
-        it("finds a layout by id or returns null", async () => {
+        it("returns a layout with its current stream version or throws if it is missing", async () => {
             const {view} = await createView();
 
-            await expect(view.findLayoutById("layout-2")).resolves.toEqual({
-                id: "layout-2", name: "Silvester", isActive: true, activeFrom, placements: []
-            });
-            await expect(view.findLayoutById("missing")).resolves.toBeNull();
-        });
-
-        it("gets a layout by id or throws LayoutNotFoundError", async () => {
-            const {view} = await createView();
-
-            await expect(view.getLayoutById("layout-1")).resolves.toMatchObject({id: "layout-1", name: "Wochenende neu"});
-            await expect(view.getLayoutById("missing")).rejects.toThrow(LayoutNotFoundError);
-        });
-
-        it("returns a layout with its current stream version", async () => {
-            const {view} = await createView();
-
-            await expect(view.getLayoutWithVersion("layout-1")).resolves.toEqual({
+            await expect(view.getLayoutById("layout-1")).resolves.toEqual({
                 layout: {id: "layout-1", name: "Wochenende neu", isActive: true, activeFrom, activeUntil, placements: []},
                 version: 2
             });
-            await expect(view.getLayoutWithVersion("missing")).rejects.toThrow(LayoutNotFoundError);
+            await expect(view.getLayoutById("missing")).rejects.toThrow(LayoutNotFoundError);
         });
     });
 });

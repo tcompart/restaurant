@@ -55,11 +55,7 @@ export function replayLayouts(events: LayoutHistoryEvent[]): Layout[] {
 export interface LayoutView {
     getAllLayouts(): Promise<Layout[]>;
 
-    findLayoutById(layoutId: string): Promise<Layout | null>;
-
-    getLayoutById(layoutId: string): Promise<Layout>;
-
-    getLayoutWithVersion(layoutId: string): Promise<{ layout: Layout; version: number }>;
+    getLayoutById(layoutId: string): Promise<{ layout: Layout; version: number }>;
 }
 
 export class LayoutViewService implements LayoutView {
@@ -69,20 +65,7 @@ export class LayoutViewService implements LayoutView {
         return replayLayouts(await this.eventStore.getEvents());
     }
 
-    async findLayoutById(layoutId: string): Promise<Layout | null> {
-        const events = await this.eventStore.getEventsById(layoutId);
-        return events.length === 0 ? null : replayLayouts(events)[0];
-    }
-
-    async getLayoutById(layoutId: string): Promise<Layout> {
-        const layout = await this.findLayoutById(layoutId);
-        if (!layout) {
-            throw new LayoutNotFoundError(layoutId);
-        }
-        return layout;
-    }
-
-    async getLayoutWithVersion(layoutId: string): Promise<{ layout: Layout; version: number }> {
+    async getLayoutById(layoutId: string): Promise<{ layout: Layout; version: number }> {
         const events = await this.eventStore.getEventsById(layoutId);
         if (events.length === 0) {
             throw new LayoutNotFoundError(layoutId);

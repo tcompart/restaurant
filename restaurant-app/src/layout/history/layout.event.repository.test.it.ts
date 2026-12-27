@@ -10,6 +10,7 @@ import {
 } from "./layout.event";
 import {LayoutViewService} from "./layout.view.service";
 import {LayoutConcurrencyError} from "../../error/errorHandling";
+import LayoutService from "../layout.service";
 
 describe("DatabaseLayoutEventRepository (integration)", () => {
     let prisma: PrismaClient;
@@ -60,7 +61,8 @@ describe("DatabaseLayoutEventRepository (integration)", () => {
         }
 
         const view = new LayoutViewService(repository);
-        const layout = await view.getLayoutById(layoutId);
+        const {layout, version} = await view.getLayoutById(layoutId);
+        expect(version).toBe(3);
         expect(layout).toEqual({
             id: layoutId,
             name: "Silvester",
@@ -77,7 +79,7 @@ describe("DatabaseLayoutEventRepository (integration)", () => {
 
         const update = (newName: string) => repository.withLockedLayouts([layoutId], async txStore => {
             const view = new LayoutViewService(txStore);
-            const {layout, version} = await view.getLayoutWithVersion(layoutId);
+            const {layout, version} = await view.getLayoutById(layoutId);
             await txStore.append([
                 createLayoutRenamedEvent(layoutId, "staff-1", new Date(), {oldName: layout.name, newName}, "Parallel rename")
             ], version);
@@ -105,4 +107,76 @@ describe("DatabaseLayoutEventRepository (integration)", () => {
         });
         await expect(repository.getEventsById(layoutId)).resolves.toHaveLength(2);
     });
+
+    it.each(["layout", "placements"] as const)(
+        "rejects a concurrent %s change when both services read the same version",
+        async kind => {
+            const layoutId = crypto.randomUUID();
+            await repository.append([created(layoutId)]);
+            const view = new LayoutViewService(repository);
+            const getLayout = view.getLayoutById.bind(view);
+            let release!: () => void;
+            const bothRead = new Promise<void>(resolve => { release = resolve; });
+            let reads = 0;
+            jest.spyOn(view, "getLayoutById").mockImplementation(async id => {
+                const result = await getLayout(id);
+                if (++reads === 2) release();
+                await bothRead;
+                return result;
+            });
+            const service = new LayoutService(repository, view);
+            const update = (index: number) => kind === "layout"
+                ? service.updateLayout(layoutId, {name: `Layout ${index}`, isActive: true, reason: "Parallel"}, "staff")
+                : service.updatePlacements(layoutId, {
+                    placements: [{tableId: `table-${index}`, placement: {zoneId: "zone", x: 0, y: 0, rotation: 0}}],
+                    reason: "Parallel"
+                }, "staff");
+
+            const results = await Promise.allSettled([update(1), update(2)]);
+
+            expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+            expect(results.find(result => result.status === "rejected")).toMatchObject({
+                reason: expect.any(LayoutConcurrencyError)
+            });
+            const events = await repository.getEventsById(layoutId);
+            expect(events.map(event => event.version)).toEqual([1, 2]);
+            expect(events[1].eventType).toBe(kind === "layout" ? "LAYOUT_RENAMED" : "TABLE_PLACED");
+        }
+    );
+
+    it.each(["layout", "placements"] as const)(
+        "rejects a concurrent change even when the %s request would be a no-op",
+        async kind => {
+            const layoutId = crypto.randomUUID();
+            await repository.append([created(layoutId)]);
+            const view = new LayoutViewService(repository);
+            const getLayout = view.getLayoutById.bind(view);
+            let release!: () => void;
+            let notifyRead!: () => void;
+            const paused = new Promise<void>(resolve => { release = resolve; });
+            const read = new Promise<void>(resolve => { notifyRead = resolve; });
+            jest.spyOn(view, "getLayoutById").mockImplementation(async id => {
+                const result = await getLayout(id);
+                notifyRead();
+                await paused;
+                return result;
+            });
+            const service = new LayoutService(repository, view);
+            // noinspection ES6MissingAwait - the promise is intentionally not awaited
+            const unchangedPromise = kind === "layout"
+                ? service.updateLayout(layoutId, {name: "Wochenende", isActive: true, reason: "Test"}, "staff")
+                : service.updatePlacements(layoutId, {placements: [{tableId: "table", placement: null}], reason: "Test"}, "staff");
+            try {
+                await read;
+                await new LayoutService(repository).updateLayout(layoutId, {
+                    name: "Changed", isActive: true, reason: "Parallel"
+                }, "staff");
+            } finally {
+                release();
+            }
+
+            await expect(unchangedPromise).rejects.toThrow(LayoutConcurrencyError);
+            expect((await repository.getEventsById(layoutId)).map(event => event.version)).toEqual([1, 2]);
+        }
+    );
 });

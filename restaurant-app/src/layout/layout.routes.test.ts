@@ -50,7 +50,7 @@ describe("layout routes", () => {
     const activeUntil = "2030-01-06T00:00:00.000Z";
 
     async function createLayout(name = "Wochenende") {
-        return layoutService.createLayout({name, activeFrom, activeUntil}, "staff-1");
+        return layoutService.createLayout({name, activeFrom, activeUntil, isActive: true}, "staff-1");
     }
 
     describe("GET /layouts", () => {
@@ -123,7 +123,8 @@ describe("layout routes", () => {
 
             expect(res.status).toHaveBeenCalledWith(201);
             const {layout} = sentJson(res);
-            expect(layout).toMatchObject({name: "Wochenende", isActive: true, activeFrom, activeUntil, placements: []});
+            expect(layout).toMatchObject({name: "Wochenende", isActive: false, activeFrom, activeUntil, placements: []});
+            expect(sentJson(res)).toEqual({layout});
             const events = await layoutStore.getEventsById(layout.id);
             expect(events[0]).toMatchObject({eventType: "LAYOUT_CREATED", createdBy: "staff-7"});
         });
@@ -202,6 +203,7 @@ describe("layout routes", () => {
 
             expect(res.status).toHaveBeenCalledWith(200);
             expect(sentJson(res).layout).toMatchObject({id: layout.id, name: "Silvester", isActive: false});
+            expect(Object.keys(sentJson(res))).toEqual(["layout"]);
             const events = await layoutStore.getEventsById(layout.id);
             expect(events.map(event => event.eventType)).toEqual(["LAYOUT_CREATED", "LAYOUT_RENAMED", "LAYOUT_DEACTIVATED"]);
             expect(events.slice(1).every(event => event.createdBy === "staff-8" && event.reason === "Umbau")).toBe(true);
@@ -297,6 +299,7 @@ describe("layout routes", () => {
             expect(res.status).toHaveBeenCalledWith(200);
             expect(sentJson(res).layout.placements)
                 .toEqual([{tableId: table.id, zoneId: zone.id, x: 100, y: 150, rotation: 90}]);
+            expect(Object.keys(sentJson(res))).toEqual(["layout"]);
             const events = await layoutStore.getEventsById(layout.id);
             expect(events[1]).toMatchObject({eventType: "TABLE_PLACED", createdBy: "staff-9", reason: "Stellen"});
 
@@ -348,7 +351,9 @@ describe("layout routes", () => {
             {placements: [{tableId: "t", placement: {zoneId: "z", x: -1, y: 0, rotation: 0}}], reason: "Test"},
             {placements: [{tableId: "t", placement: {zoneId: "z", x: 0, y: 0, rotation: 45}}], reason: "Test"},
             {placements: [{tableId: "t", placement: null}, {tableId: "t", placement: null}], reason: "Test"},
-            {placements: [{tableId: "t", placement: null}], reason: " "}
+            {placements: [{tableId: "t", placement: null}], reason: " "},
+            {placements: [{tableId: 123, placement: null}], reason: "Test"},
+            {placements: [{tableId: "t", placement: {zoneId: 123, x: 0, y: 0, rotation: 0}}], reason: "Test"}
         ])("responds with 400 when the service rejects %o", async body => {
             const layout = await createLayout();
             const res = createResponse();
@@ -402,6 +407,23 @@ describe("layout routes", () => {
             }), res);
 
             expect(res.status).toHaveBeenCalledWith(409);
+        });
+
+        test("accepts a repeated placement without exposing a stream version", async () => {
+            const {zone, table} = await seedTargets();
+            const layout = await createLayout();
+            const body = {
+                placements: [{tableId: table.id, placement: {zoneId: zone.id, x: 10, y: 20, rotation: 0}}],
+                reason: "Stellen"
+            };
+            const first = createResponse();
+            await updatePlacementsRoute()(createRequest({params: {layoutId: layout.id}, body}), first);
+            expect(first.status).toHaveBeenCalledWith(200);
+            expect(Object.keys(sentJson(first))).toEqual(["layout"]);
+            const repeated = createResponse();
+            await updatePlacementsRoute()(createRequest({params: {layoutId: layout.id}, body}), repeated);
+            expect(repeated.status).toHaveBeenCalledWith(200);
+            expect(await layoutStore.getEventsById(layout.id)).toHaveLength(2);
         });
     });
 });
