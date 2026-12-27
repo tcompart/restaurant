@@ -163,12 +163,11 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 **Stand der Umsetzung auf `feat/floor-plan`:**
 
 - **Erledigt:**
-  - Zonen: Event Store, View, Service und Routen (`GET/POST /zones`, `PATCH /zones/:zoneId`).
-  - Layout: Event Store, View und Service mit `activeFrom` / `activeUntil`, dazu `TABLE_PLACED` / `TABLE_UNPLACED` und das atomare `updatePlacements` (einschließlich `placeTable` / `unplaceTable`). Noch ohne HTTP-Routen.
-  - Floorplan: Read-Model in `src/floorplan/` und `GET /floorplan[?layoutId=]`.
-  - `openapi/floorplan.yaml` ist auf `/floorplan` und `TablePlacement` aktualisiert.
-  - Die Unit-Tests sind grün. Der schlanke Durchstich enthält noch keine Tischmaße und keine Kollisionsprüfung.
-- **Als Nächstes (HTTP-Durchstich abschließen):** HTTP-Routen für Layouts und Platzierungen (`GET /layouts`, `POST /layouts`, `PATCH /layouts/:layoutId`, `PATCH /layouts/:layoutId/placements`) samt OpenAPI und Cucumber-BDDs. Die `@planned`-Kennzeichnung der Floorplan-Szenarien wird entfernt, sobald der Lauf mit PostgreSQL/Docker bestätigt ist.
+  - Zonen: Event Store, View, Service und Routen (`GET/POST /zones`, `PATCH /zones/:zoneId`, `STAFF`/`ADMIN`).
+  - Layout: Event Store, View, Service und Routen (`GET /layouts`, `GET /layouts/:layoutId`, `POST /layouts`, `PATCH /layouts/:layoutId`, `PATCH /layouts/:layoutId/placements`, `STAFF`/`ADMIN`) mit `activeFrom` / `activeUntil`, `TABLE_PLACED` / `TABLE_UNPLACED` und atomarem `updatePlacements`.
+  - FloorPlan: Read-Model in `src/floorPlan/` und öffentliches `GET /floorplan[?layoutId=]`.
+  - OpenAPI: Gesamt-Spezifikation in `restaurant-app/openapi/openapi.yaml` (OpenAPI 3.1.0) für alle Backend-Routen.
+  - Unit-, Integrations- und Cucumber-BDD-Tests (ohne `@planned`) sind grün. Der schlanke Durchstich enthält noch keine Tischmaße und keine Kollisionsprüfung.
 - **Nach dem Durchstich:** Tischmaße (`width`, `depth`, `height`) sowie Prüfung der Zonengrenzen und Überlappungen (AABB). Danach bestätigte Kombinationen (`COMBINATION_CONFIRMED` / `COMBINATION_REMOVED` in `LayoutHistory`) mit `isValid`. Anschließend die SVG-Ansicht im Frontend (Schritt 3) und der Editor (Schritt 4). Später Prioritäten und Einplanungen (`?at=`).
 
 **Vor der jeweiligen Umsetzung noch zu klären:**

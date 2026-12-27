@@ -183,6 +183,11 @@ when the server restarts. Each server process has its own separate data.
 
 ## HTTP API overview
 
+The complete HTTP API contract (Discovery, Auth, Admin, Reservations, Tables,
+Reservation Tasks, Zones, Layouts, and Floor Plan) is documented as an OpenAPI
+3.1.0 specification in [`openapi/openapi.yaml`](openapi/openapi.yaml) and can
+be validated with `npx @redocly/cli lint openapi/openapi.yaml`.
+
 * Base URLs in this project are relative to the running server, for example
   `http://localhost:8080` when started with `npm run dev`.
 * Unless otherwise stated, successful responses return JSON and failed
