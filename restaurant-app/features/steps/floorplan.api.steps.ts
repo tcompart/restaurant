@@ -10,12 +10,14 @@ import {UserRole} from "../../src/auth/user";
 import {DatabaseEventRepository} from "../../src/table/history/event.repository";
 import {deleteAllTables, saveTable} from "../../src/table/table.test.fixture";
 import {TableDto} from "../../src/table/table";
+import {setupApiTestEnvironment} from "../support/api-test-environment";
 
-const TEST_JWT_SECRET = "bdd-test-jwt-secret-with-at-least-32-bytes";
-const TEST_MASTER_KEYS = `bdd:${Buffer.alloc(32, 7).toString("base64url")}`;
 const UNKNOWN_ID = "00000000-0000-4000-8000-000000000000";
 
-type Placement = { tableId: string; zoneId: string; x: number; y: number; rotation: number };
+type Placement = {
+    tableId: string; zoneId: string; x: number; y: number; rotation: number;
+    name: string; shape: string; width: number; depth: number; height: number;
+};
 
 type FloorPlanZoneLayout = {
     id: string;
@@ -37,7 +39,7 @@ type FloorPlanBody = {
 type FloorPlanScenario = {
     prisma: PrismaClient;
     authPrisma: PrismaClient;
-    previousEnv: Record<string, string | undefined>;
+    restoreEnv: () => void;
     tokens: Map<string, string>;
     zoneIdsByName: Map<string, string>;
     layoutIdsByName: Map<string, string>;
@@ -90,38 +92,34 @@ async function cleanDatabase(prisma: PrismaClient, authPrisma: PrismaClient): Pr
 }
 
 Before({tags: "@floorPlan-API"}, async function (this: World) {
-    const previousEnv = {
-        NODE_ENV: process.env.NODE_ENV,
-        AUTH_JWT_SECRET: process.env.AUTH_JWT_SECRET,
-        ACTIVE_KEY_ID: process.env.ACTIVE_KEY_ID,
-        APP_MASTER_KEYS: process.env.APP_MASTER_KEYS
-    };
-    process.env.NODE_ENV = "PROD";
-    process.env.AUTH_JWT_SECRET ??= TEST_JWT_SECRET;
-    process.env.ACTIVE_KEY_ID ??= "bdd";
-    process.env.APP_MASTER_KEYS ??= TEST_MASTER_KEYS;
+    const restoreEnv = setupApiTestEnvironment();
+    let initialized = false;
+    try {
+        const prisma = createPrismaClient();
+        const authPrisma = createAuthPrismaClient();
+        await cleanDatabase(prisma, authPrisma);
 
-    const prisma = createPrismaClient();
-    const authPrisma = createAuthPrismaClient();
-    await cleanDatabase(prisma, authPrisma);
-
-    scenarios.set(this, {
-        prisma,
-        authPrisma,
-        previousEnv,
-        tokens: new Map(),
-        zoneIdsByName: new Map(),
-        layoutIdsByName: new Map(),
-        tableIdsByName: new Map()
-    });
+        scenarios.set(this, {
+            prisma,
+            authPrisma,
+            restoreEnv,
+            tokens: new Map(),
+            zoneIdsByName: new Map(),
+            layoutIdsByName: new Map(),
+            tableIdsByName: new Map()
+        });
+        initialized = true;
+    } finally {
+        if (!initialized) restoreEnv();
+    }
 });
 
 After({tags: "@floorPlan-API"}, async function (this: World) {
     const scenario = state(this);
-    await cleanDatabase(scenario.prisma, scenario.authPrisma);
-    for (const [key, value] of Object.entries(scenario.previousEnv)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
+    try {
+        await cleanDatabase(scenario.prisma, scenario.authPrisma);
+    } finally {
+        scenario.restoreEnv();
     }
     await closeDatabaseConnections();
     await scenario.prisma.$disconnect();
@@ -373,11 +371,45 @@ async function assertPlaced(world: World, tableName: string, table: DataTable, l
     const floorPlan = await publicFloorPlan(layoutId);
     const tableId = idOf(scenario.tableIdsByName, tableName, "Table");
     const zone = zoneOf(floorPlan, zoneName);
+    const placed = zone.tables.find(entry => entry.tableId === tableId);
+    assert.ok(placed);
+    assert.equal(placed.name, tableName);
+    assert.equal(placed.shape, "square");
+    assert.deepEqual([placed.width, placed.depth, placed.height], [80, 80, 75]);
     assert.deepEqual(
-        zone.tables.find(placed => placed.tableId === tableId),
+        {tableId: placed.tableId, zoneId: placed.zoneId, x: placed.x, y: placed.y, rotation: placed.rotation},
         {tableId, zoneId: zone.id, x: Number(x), y: Number(y), rotation: Number(rotation)}
     );
 }
+
+Then("a later update by {string} to layout {string} can overwrite an earlier one",
+    async function (this: World, actorName: string, layoutName: string) {
+        const layoutId = idOf(state(this).layoutIdsByName, layoutName, "Layout");
+        const token = tokenOf(this, actorName);
+        await request(app).get(`/layouts/${layoutId}`).auth(token, {type: "bearer"}).expect(200);
+        for (const name of ["Erster Entwurf", "Zweiter Entwurf"]) {
+            await request(app).patch(`/layouts/${layoutId}`).auth(token, {type: "bearer"})
+                .send({name, isActive: true, reason: "Test"}).expect(200);
+        }
+        const current = await request(app).get(`/layouts/${layoutId}`).auth(token, {type: "bearer"}).expect(200);
+        assert.equal(current.body.layout.name, "Zweiter Entwurf");
+    });
+
+Then("concurrent updates to layout {string} by {string} preserve a consistent history",
+    async function (this: World, layoutName: string, actorName: string) {
+        const layoutId = idOf(state(this).layoutIdsByName, layoutName, "Layout");
+        const token = tokenOf(this, actorName);
+        const responses = await Promise.all(["Erster Entwurf", "Zweiter Entwurf"].map(name =>
+            request(app).patch(`/layouts/${layoutId}`).auth(token, {type: "bearer"}).send({
+                name, isActive: true, reason: "Parallele Bearbeitung"
+            })
+        ));
+        const statuses = responses.map(response => response.status).sort((a, b) => (a - b));
+        assert.ok(statuses[0] === 200 && (statuses[1] === 200 || statuses[1] === 409));
+        const events = await state(this).prisma.layoutHistory.findMany({where: {layoutId}, orderBy: {version: "asc"}});
+        assert.deepEqual(events.map(event => event.eventType), ["LAYOUT_CREATED", ...statuses.filter(status => status === 200).map(() => "LAYOUT_RENAMED")]);
+        assert.deepEqual(events.map(event => event.version), events.map((_, index) => index + 1));
+    });
 
 Then("the public floor plan shows table {string} with:",
     async function (this: World, tableName: string, table: DataTable) {
