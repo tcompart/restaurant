@@ -40,7 +40,10 @@ describe("TableService", () => {
                 communityTable: false,
                 shape: "square",
                 isActive: true,
-                setupStatus: "UNKNOWN"
+                setupStatus: "UNKNOWN",
+                width: 80,
+                depth: 80,
+                height: 75
             });
 
             const created = await service.createTable(input);
@@ -57,7 +60,10 @@ describe("TableService", () => {
                     maxCapacity: 4,
                     communityTable: false,
                     isActive: true,
-                    setupStatus: "UNKNOWN"
+                    setupStatus: "UNKNOWN",
+                    width: 80,
+                    depth: 80,
+                    height: 75
                 }
             })]);
             await expect(service.getAllTables()).resolves.toEqual([created]);
@@ -70,7 +76,9 @@ describe("TableService", () => {
             ["empty shape", new TableDto({minCapacity: 1, maxCapacity: 4, name: "Tisch", shape: " "}), "Table shape is required"],
             ["zero minimum", new TableDto({minCapacity: 0, maxCapacity: 4, name: "Tisch"}), "Table must have at least one seat"],
             ["negative minimum", new TableDto({minCapacity: -1, maxCapacity: 4, name: "Tisch"}), "Table must have at least one seat"],
-            ["maximum below minimum", new TableDto({minCapacity: 4, maxCapacity: 2, name: "Tisch"}), "Table max capacity cannot be less than min capacity"]
+            ["maximum below minimum", new TableDto({minCapacity: 4, maxCapacity: 2, name: "Tisch"}), "Table max capacity cannot be less than min capacity"],
+            ["invalid dimension", new TableDto({width: 0}), "Table dimensions must be positive"],
+            ["non-circular round table", new TableDto({shape: "round", width: 100, depth: 90}), "Round tables must have equal width and depth"]
         ])("rejects %s without writing", async (_description, table, message) => {
             await expect(service.createTable(table)).rejects.toThrow(message);
             await expect(eventStore.getEvents()).resolves.toEqual([]);

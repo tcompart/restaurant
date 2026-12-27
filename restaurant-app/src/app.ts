@@ -9,6 +9,15 @@ import {
   getReservationsRoute
 } from "./reservation/reservation.routes";
 import {changeTableStatusRoute, getTablesRoute} from "./table/table.routes";
+import {createZoneRoute, getZonesRoute, updateZoneRoute} from "./zone/zone.routes";
+import {getFloorPlanRoute} from "./floorPlan/floorPlan.routes";
+import {
+  createLayoutRoute,
+  getLayoutByIdRoute,
+  getLayoutsRoute,
+  updateLayoutRoute,
+  updatePlacementsRoute
+} from "./layout/layout.routes";
 import {completeReservationTaskRoute, getReservationTasksRoute} from "./reservationTask/reservation.task.routes";
 import {
   completeRegistrationRoute,
@@ -70,6 +79,12 @@ app.get('/', (_req: any, res: any) => {
       new Link("urn:changeReservationStatus", host + "/reservations/{id}/status"),
       new Link("urn:tables", host + "/tables"),
       new Link("urn:changeTableStatus", host + "/tables/{tableId}/status"),
+      new Link("urn:zones", host + "/zones"),
+      new Link("urn:updateZone", host + "/zones/{zoneId}"),
+      new Link("urn:layouts", host + "/layouts"),
+      new Link("urn:layout", host + "/layouts/{layoutId}"),
+      new Link("urn:updateLayoutPlacements", host + "/layouts/{layoutId}/placements"),
+      new Link("urn:floorPlan", host + "/floorplan"),
       new Link("urn:reservationTasks", host + "/tables/tasks"),
       new Link("urn:completeReservationTask", host + "/tables/tasks/{taskId}/complete")
   ]));
@@ -92,6 +107,17 @@ app.get('/reservations/:id', authenticate(), getReservationRoute());
 app.patch('/reservations/:id/status', authenticate(), requireRole('STAFF', 'ADMIN'), changeReservationStatusRoute());
 app.get('/tables', authenticate(), requireRole('STAFF', 'ADMIN'), getTablesRoute());
 app.patch('/tables/:tableId/status', authenticate(), requireRole('STAFF', 'ADMIN'), changeTableStatusRoute());
+app.get('/zones', authenticate(), requireRole('STAFF', 'ADMIN'), getZonesRoute());
+app.post('/zones', authenticate(), requireRole('STAFF', 'ADMIN'), createZoneRoute());
+app.patch('/zones/:zoneId', authenticate(), requireRole('STAFF', 'ADMIN'), updateZoneRoute());
+
+app.get('/layouts', authenticate(), requireRole('STAFF', 'ADMIN'), getLayoutsRoute());
+app.get('/layouts/:layoutId', authenticate(), requireRole('STAFF', 'ADMIN'), getLayoutByIdRoute());
+app.post('/layouts', authenticate(), requireRole('STAFF', 'ADMIN'), createLayoutRoute());
+app.patch('/layouts/:layoutId', authenticate(), requireRole('STAFF', 'ADMIN'), updateLayoutRoute());
+app.patch('/layouts/:layoutId/placements', authenticate(), requireRole('STAFF', 'ADMIN'), updatePlacementsRoute());
+
+app.get('/floorplan', getFloorPlanRoute());
 app.get('/tables/tasks', authenticate(), requireRole('STAFF', 'ADMIN'), getReservationTasksRoute());
 app.patch('/tables/tasks/:taskId/complete', authenticate(), requireRole('STAFF', 'ADMIN'), completeReservationTaskRoute());
 

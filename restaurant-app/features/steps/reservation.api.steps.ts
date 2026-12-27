@@ -10,15 +10,13 @@ import {DatabaseEventRepository} from "../../src/table/history/event.repository"
 import {deleteAllTables, saveTable} from "../../src/table/table.test.fixture";
 import {someUserId} from "../../src/auth/auth.test.fixture";
 import {TableDto} from "../../src/table/table";
-
-const TEST_JWT_SECRET = "bdd-test-jwt-secret-with-at-least-32-bytes";
-const TEST_MASTER_KEYS = `bdd:${Buffer.alloc(32, 7).toString("base64url")}`;
+import {setupApiTestEnvironment} from "../support/api-test-environment";
 
 type Booking = { status: number; id?: string };
 
 type ApiScenario = {
     prisma: PrismaClient;
-    previousEnv: Record<string, string | undefined>;
+    restoreEnv: () => void;
     token: string;
     bookings: Map<string, Booking>;
     calendar: string[];
@@ -79,30 +77,23 @@ async function seedAuthenticatedStaffUser(id: string): Promise<string> {
 }
 
 Before({tags: "@api"}, async function (this: World) {
-    const previousEnv = {
-        NODE_ENV: process.env.NODE_ENV,
-        AUTH_JWT_SECRET: process.env.AUTH_JWT_SECRET,
-        ACTIVE_KEY_ID: process.env.ACTIVE_KEY_ID,
-        APP_MASTER_KEYS: process.env.APP_MASTER_KEYS
-    };
-    process.env.NODE_ENV = "PROD";
-    process.env.AUTH_JWT_SECRET ??= TEST_JWT_SECRET;
-    process.env.ACTIVE_KEY_ID ??= "bdd";
-    process.env.APP_MASTER_KEYS ??= TEST_MASTER_KEYS;
-
-    const prisma = createPrismaClient();
-    await prisma.reservation.deleteMany();
-    await deleteAllTables(prisma);
-    const token = await seedAuthenticatedStaffUser(someUserId);
-    scenarios.set(this, {prisma, previousEnv, token, bookings: new Map(), calendar: [], statusChanges: []});
+    const restoreEnv = setupApiTestEnvironment();
+    let initialized = false;
+    try {
+        const prisma = createPrismaClient();
+        await prisma.reservation.deleteMany();
+        await deleteAllTables(prisma);
+        const token = await seedAuthenticatedStaffUser(someUserId);
+        scenarios.set(this, {prisma, restoreEnv, token, bookings: new Map(), calendar: [], statusChanges: []});
+        initialized = true;
+    } finally {
+        if (!initialized) restoreEnv();
+    }
 });
 
 After({tags: "@api"}, async function (this: World) {
     const scenario = state(this);
-    for (const [key, value] of Object.entries(scenario.previousEnv)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
-    }
+    scenario.restoreEnv();
     await closeDatabaseConnections();
     await scenario.prisma.$disconnect();
 });

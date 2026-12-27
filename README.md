@@ -9,8 +9,10 @@ Dieses Repository enthält zwei unabhängig baubare und auslieferbare Anwendunge
 
 Die Anwendungen haben eigene Abhängigkeiten, Lockfiles und CI-Pipelines. Das
 Frontend wird statisch exportiert und verwendet die Authentifizierungs-API des Backends.
-Fachliche Regeln und Daten bleiben im Backend. Der Ausblick und die nächsten
-Schritte stehen in der [Feature-Roadmap](FEATURE-ROADMAP.md).
+Fachliche Regeln und Daten bleiben im Backend. Die vollständige HTTP-API ist in
+der [OpenAPI-Spezifikation](restaurant-app/openapi/openapi.yaml) dokumentiert;
+der Ausblick und die nächsten Schritte stehen in der
+[Feature-Roadmap](FEATURE-ROADMAP.md).
 
 ## Lokal starten
 

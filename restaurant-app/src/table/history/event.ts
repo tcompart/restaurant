@@ -25,6 +25,9 @@ export type TableCreatedPayload = {
     communityTable: boolean;
     isActive: boolean;
     setupStatus: TableSetupStatus;
+    width?: number;
+    depth?: number;
+    height?: number;
 };
 
 export type TableState = "STANDARD" | "COMMUNITY";
@@ -86,7 +89,10 @@ export function createTableCreatedEventFrom(table: Table, createdBy: string, rea
         maxCapacity: table.maxCapacity,
         communityTable: table.isCommunityTable,
         isActive: table.isActive,
-        setupStatus: table.setupStatus
+        setupStatus: table.setupStatus,
+        width: table.width,
+        depth: table.depth,
+        height: table.height
     }, reason);
 }
 

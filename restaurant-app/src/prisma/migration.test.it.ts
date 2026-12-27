@@ -217,6 +217,10 @@ describe("migration to the table event stream", () => {
                 id: table.id,
                 name: table.name,
                 shape: table.shape,
+                // migrated round tables have the same width and depth, but the former code wrote them as 100×80×75
+                ...(table.shape === "round"
+                    ? {width: 100, depth: 100, height: 75}
+                    : {width: 80, depth: 80, height: 75}),
                 minCapacity: table.minCapacity,
                 maxCapacity: table.maxCapacity,
                 isCommunityTable: table.communityTable,

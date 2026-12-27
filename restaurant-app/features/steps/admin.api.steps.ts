@@ -11,9 +11,8 @@ import {
 } from "../../src/bootstrap/service-injection";
 import {createAuthPrismaClient} from "../../src/prisma/client";
 import {ManagedUser, UserRole} from "../../src/auth/user";
+import {setupApiTestEnvironment} from "../support/api-test-environment";
 
-const TEST_JWT_SECRET = "bdd-test-jwt-secret-with-at-least-32-bytes";
-const TEST_MASTER_KEYS = `bdd:${Buffer.alloc(32, 7).toString("base64url")}`;
 const TEST_PASSWORD = "StrongPassword123!";
 const SETUP_PAGE_URL = "http://localhost:3000/admin-setup/";
 
@@ -26,7 +25,7 @@ type TestUserRecord = {
 
 type AdminApiScenario = {
     authPrisma: PrismaClient;
-    previousEnv: Record<string, string | undefined>;
+    restoreEnv: () => void;
     users: Map<string, TestUserRecord>;
     listedUsers: ManagedUser[];
     lastStatus?: number;
@@ -62,28 +61,24 @@ function signToken(userId: string, roles: UserRole[]): string {
 }
 
 Before({tags: "@admin-api"}, function (this: World) {
-    const previousEnv = {
-        NODE_ENV: process.env.NODE_ENV,
-        AUTH_JWT_SECRET: process.env.AUTH_JWT_SECRET,
-        ACTIVE_KEY_ID: process.env.ACTIVE_KEY_ID,
-        APP_MASTER_KEYS: process.env.APP_MASTER_KEYS
-    };
-    process.env.NODE_ENV = "PROD";
-    process.env.AUTH_JWT_SECRET ??= TEST_JWT_SECRET;
-    process.env.ACTIVE_KEY_ID ??= "bdd";
-    process.env.APP_MASTER_KEYS ??= TEST_MASTER_KEYS;
-
-    const authPrisma = createAuthPrismaClient();
-    getAdminSetupStore().clear();
-    scenarios.set(this, {authPrisma, previousEnv, users: new Map(), listedUsers: []});
+    const restoreEnv = setupApiTestEnvironment();
+    let initialized = false;
+    try {
+        const authPrisma = createAuthPrismaClient();
+        getAdminSetupStore().clear();
+        scenarios.set(this, {authPrisma, restoreEnv, users: new Map(), listedUsers: []});
+        initialized = true;
+    } finally {
+        if (!initialized) restoreEnv();
+    }
 });
 
 After({tags: "@admin-api"}, async function (this: World) {
     const scenario = state(this);
-    getAdminSetupStore().clear();
-    for (const [key, value] of Object.entries(scenario.previousEnv)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
+    try {
+        getAdminSetupStore().clear();
+    } finally {
+        scenario.restoreEnv();
     }
     await closeDatabaseConnections();
     await scenario.authPrisma.$disconnect();

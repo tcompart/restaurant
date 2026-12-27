@@ -1,0 +1,1661 @@
+openapi: 3.1.0
+info:
+  title: Restaurant API
+  version: 1.0.0
+  description: |
+    HTTP API of the restaurant backend: account registration and login, admin user management,
+    reservations, tables, reservation tasks, zones, layouts and the public floor plan.
+
+    Authentication uses a JWT bearer token (`Authorization: Bearer <token>`) issued by
+    `POST /auth/login` or `POST /auth/verify`.
+
+    Response formats for errors differ by area:
+    - `authenticate()` and `requireRole(...)` answer `401`/`403` with JSON `{"message": "Unauthorized"}` / `{"message": "Forbidden"}`.
+    - `/auth/*` and `/admin/*` answer errors with JSON `{"message": "..."}`.
+    - Domain errors handled by `ErrorHandling` answer with a plain-text body (for example `Bad request.`).
+    - `GET /reservations/availability` and `GET /reservations/calendar` answer a missing required query field with JSON `{"error": "..."}`.
+servers:
+  - url: http://localhost:3000
+    description: Local development
+tags:
+  - name: Discovery
+    description: HATEOAS entry point.
+  - name: Auth
+    description: Registration, login and token verification.
+  - name: Admin
+    description: Initial admin setup and user role management.
+  - name: Reservations
+    description: Creating, reading and changing reservations, availability.
+  - name: Tables
+    description: Table inventory and table status.
+  - name: Reservation Tasks
+    description: Tasks created by the system for reservations.
+  - name: Zones
+    description: Restaurant zones (rooms, terraces).
+  - name: Layouts
+    description: Layouts and table placements.
+  - name: Floor Plan
+    description: Public read model combining zones, tables and a layout.
+paths:
+  /:
+    get:
+      tags: [ Discovery ]
+      summary: HATEOAS discovery
+      description: Public. Returns links to the API resources.
+      operationId: getDiscovery
+      responses:
+        "200":
+          description: List of links.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DiscoveryResponse"
+      security: []
+
+  /auth/register:
+    post:
+      tags: [ Auth ]
+      summary: Start registration
+      description: Public. Creates a pending user and sends a verification email.
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: Pending user created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponse"
+        "400":
+          $ref: "#/components/responses/AuthBadRequest"
+        "409":
+          $ref: "#/components/responses/AuthConflict"
+        "503":
+          $ref: "#/components/responses/AuthServiceUnavailable"
+      security: []
+
+  /auth/verify:
+    post:
+      tags: [ Auth ]
+      summary: Complete registration
+      description: Public. Sets phone and password using the verification token from the email and returns a JWT.
+      operationId: completeRegistration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CompleteRegistrationRequest"
+      responses:
+        "200":
+          description: Registration completed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/AuthBadRequest"
+        "401":
+          $ref: "#/components/responses/AuthInvalidToken"
+        "409":
+          $ref: "#/components/responses/AuthConflict"
+      security: []
+    get:
+      tags: [ Auth ]
+      summary: Verify bearer token
+      description: Requires a bearer token, which the route verifies itself. Returns the authenticated user.
+      operationId: verifyToken
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The token is valid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ user ]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/AuthenticatedUser"
+        "401":
+          $ref: "#/components/responses/AuthInvalidToken"
+
+  /auth/login:
+    post:
+      tags: [ Auth ]
+      summary: Log in
+      description: Public. Returns a JWT and the authenticated user.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Login successful.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/AuthBadRequest"
+        "401":
+          description: Invalid email or password.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+              example:
+                message: Invalid email or password.
+      security: []
+
+  /auth/admin/setup/register:
+    post:
+      tags: [ Admin ]
+      summary: Register the initial admin
+      description: Public, but requires the one-time setup token. Only available while no admin exists.
+      operationId: registerInitialAdmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterInitialAdminRequest"
+      responses:
+        "201":
+          description: Pending admin created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegistrationResponse"
+        "400":
+          $ref: "#/components/responses/AuthBadRequest"
+        "401":
+          $ref: "#/components/responses/AuthInvalidToken"
+        "403":
+          $ref: "#/components/responses/AdminSetupUnavailable"
+        "409":
+          $ref: "#/components/responses/AuthConflict"
+        "503":
+          $ref: "#/components/responses/AuthServiceUnavailable"
+      security: []
+
+  /auth/admin/setup/promote:
+    post:
+      tags: [ Admin ]
+      summary: Promote an existing user to the initial admin
+      description: Public, but requires the one-time setup token and the user's credentials. Only available while no admin exists.
+      operationId: promoteInitialAdmin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PromoteInitialAdminRequest"
+      responses:
+        "200":
+          description: User promoted to admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResponse"
+        "400":
+          $ref: "#/components/responses/AuthBadRequest"
+        "401":
+          description: Invalid setup token or invalid email or password.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "403":
+          $ref: "#/components/responses/AdminSetupUnavailable"
+      security: []
+
+  /admin/users:
+    get:
+      tags: [ Admin ]
+      summary: List verified users
+      description: Requires role ADMIN.
+      operationId: listUsers
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Verified users with masked email addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ users ]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ManagedUser"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/users/{id}/roles:
+    patch:
+      tags: [ Admin ]
+      summary: Replace the roles of a user
+      description: Requires role ADMIN. The ADMIN role of the last admin cannot be removed.
+      operationId: updateUserRoles
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRolesRequest"
+      responses:
+        "200":
+          description: Roles updated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ user ]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/ManagedUser"
+        "400":
+          $ref: "#/components/responses/AuthBadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: User not found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+              example:
+                message: User not found.
+        "409":
+          description: Cannot remove the ADMIN role from the last admin.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+              example:
+                message: Cannot remove ADMIN role from the last admin.
+
+  /reservations:
+    post:
+      tags: [ Reservations ]
+      summary: Create a reservation
+      description: Requires authentication. The reservation is stored for the authenticated user (`userId` in the body is ignored).
+      operationId: createReservation
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateReservationRequest"
+      responses:
+        "201":
+          description: Reservation accepted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReservationAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: No table available.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Too many reservations. Conflict.
+        "500":
+          description: No suitable table(s) found when confirming seating (`TableNotAvailableError` is not mapped and falls back to 500), plain text `Internal server error.`.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: Internal server error.
+    get:
+      tags: [ Reservations ]
+      summary: List reservations
+      description: Requires authentication. STAFF and ADMIN see all reservations; other users see only their own. Returns occupying reservations (PENDING, CONFIRMED, SEATED) from now until one month ahead.
+      operationId: listReservations
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Reservations.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ reservations ]
+                properties:
+                  reservations:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Reservation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /reservations/availability:
+    get:
+      tags: [ Reservations ]
+      summary: Check availability for a time
+      description: Public.
+      operationId: checkAvailability
+      parameters:
+        - name: at
+          in: query
+          required: true
+          description: Date and time of the reservation.
+          schema:
+            type: string
+        - name: quantity
+          in: query
+          required: true
+          description: Party size as a positive integer.
+          schema:
+            type: string
+            pattern: "^\\d+$"
+      responses:
+        "200":
+          description: Availability result.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ available ]
+                properties:
+                  available:
+                    type: boolean
+        "400":
+          description: "Missing `at` (JSON `{\"error\": \"Missing required field 'at'.\"}`), or invalid `at` or `quantity` (plain text `Bad request.`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorField"
+            text/plain:
+              schema:
+                type: string
+                example: Bad request.
+      security: []
+
+  /reservations/calendar:
+    get:
+      tags: [ Reservations ]
+      summary: List available times in a range
+      description: Public.
+      operationId: getAvailabilityCalendar
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: quantity
+          in: query
+          required: true
+          description: Party size as a positive integer.
+          schema:
+            type: string
+            pattern: "^\\d+$"
+      responses:
+        "200":
+          description: Available times.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ available ]
+                properties:
+                  available:
+                    type: array
+                    items:
+                      type: string
+                      format: date-time
+        "400":
+          description: "Missing `from` or `to` (JSON `{\"error\": \"Missing required field 'from' or 'to'.\"}`), or invalid query (plain text `Bad request.`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorField"
+            text/plain:
+              schema:
+                type: string
+                example: Bad request.
+      security: []
+
+  /reservations/{id}:
+    get:
+      tags: [ Reservations ]
+      summary: Get a reservation
+      description: Requires authentication. STAFF and ADMIN can read any reservation; other users only their own.
+      operationId: getReservation
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReservationId"
+      responses:
+        "200":
+          description: The reservation.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReservationResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/ReservationNotFound"
+
+  /reservations/{id}/status:
+    patch:
+      tags: [ Reservations ]
+      summary: Change reservation status
+      description: Requires role STAFF or ADMIN.
+      operationId: changeReservationStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ReservationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ status ]
+              properties:
+                status:
+                  $ref: "#/components/schemas/ReservationStatus"
+      responses:
+        "200":
+          description: Status changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReservationResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ReservationNotFound"
+        "409":
+          description: The status transition is not allowed from the current status.
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                statusChange:
+                  value: Reservation status cannot be changed this way.
+
+
+  /tables:
+    get:
+      tags: [ Tables ]
+      summary: List tables
+      description: Requires role STAFF or ADMIN.
+      operationId: listTables
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: All tables.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ tables ]
+                properties:
+                  tables:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Table"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /tables/{tableId}/status:
+    patch:
+      tags: [ Tables ]
+      summary: Change a table
+      description: Requires role STAFF or ADMIN. Changes name, active flag, setup status and community flag.
+      operationId: changeTableStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/TableId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangeTableRequest"
+      responses:
+        "200":
+          description: Table changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ table ]
+                properties:
+                  table:
+                    $ref: "#/components/schemas/Table"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Concurrent change, or the change is blocked by future reservations.
+          content:
+            text/plain:
+              schema:
+                type: string
+              examples:
+                concurrency:
+                  value: Table was changed concurrently. Please retry.
+                blocked:
+                  value: Table change is blocked by future reservations.
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /tables/tasks:
+    get:
+      tags: [ Reservation Tasks ]
+      summary: List reservation tasks
+      description: Requires role STAFF or ADMIN.
+      operationId: listReservationTasks
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            $ref: "#/components/schemas/ReservationTaskStatus"
+        - name: from
+          in: query
+          required: false
+          description: Start of the due date range (ISO date).
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: false
+          description: End of the due date range (ISO date).
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ tasks ]
+                properties:
+                  tasks:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReservationTask"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          description: "`from` or `to` is not a valid date (plain text `Internal server error.`)."
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /tables/tasks/{taskId}/complete:
+    patch:
+      tags: [ Reservation Tasks ]
+      summary: Complete a reservation task
+      description: Requires role STAFF or ADMIN.
+      operationId: completeReservationTask
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Task completed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ task ]
+                properties:
+                  task:
+                    $ref: "#/components/schemas/ReservationTask"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Task cannot be completed because of blockers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ blockedHints ]
+                properties:
+                  blockedHints:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CompletionBlocker"
+        "500":
+          description: Task not found or already done (plain text `Internal server error.`).
+          content:
+            text/plain:
+              schema:
+                type: string
+
+  /zones:
+    get:
+      tags: [ Zones ]
+      summary: List zones
+      description: Requires role STAFF or ADMIN.
+      operationId: listZones
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: All zones.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ zones ]
+                properties:
+                  zones:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Zone"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [ Zones ]
+      summary: Create a rectangular zone
+      description: Requires role STAFF or ADMIN.
+      operationId: createZone
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateZoneRequest"
+      responses:
+        "201":
+          description: Zone created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ZoneResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /zones/{zoneId}:
+    patch:
+      tags: [ Zones ]
+      summary: Update zone name, dimensions or active status
+      description: Requires role STAFF or ADMIN.
+      operationId: updateZone
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/ZoneId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateZoneRequest"
+      responses:
+        "200":
+          description: Zone updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ZoneResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/ZoneNotFound"
+        "409":
+          $ref: "#/components/responses/ZoneConflict"
+
+  /layouts:
+    get:
+      tags: [ Layouts ]
+      summary: List layouts
+      description: Requires role STAFF or ADMIN.
+      operationId: listLayouts
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: All layouts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ layouts ]
+                properties:
+                  layouts:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Layout"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [ Layouts ]
+      summary: Create a layout
+      description: Requires role STAFF or ADMIN.
+      operationId: createLayout
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateLayoutRequest"
+      responses:
+        "201":
+          description: Layout created with empty placements.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LayoutResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /layouts/{layoutId}:
+    get:
+      tags: [ Layouts ]
+      summary: Get a layout
+      description: Requires role STAFF or ADMIN.
+      operationId: getLayout
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LayoutId"
+      responses:
+        "200":
+          description: The layout.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LayoutResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/LayoutNotFound"
+    patch:
+      tags: [ Layouts ]
+      summary: Rename, activate or deactivate a layout
+      description: Requires role STAFF or ADMIN.
+      operationId: updateLayout
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LayoutId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateLayoutRequest"
+      responses:
+        "200":
+          description: Layout updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LayoutResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/LayoutNotFound"
+        "409":
+          $ref: "#/components/responses/LayoutConflict"
+
+  /layouts/{layoutId}/placements:
+    patch:
+      tags: [ Layouts ]
+      summary: Place, move or remove tables in a layout
+      description: "Requires role STAFF or ADMIN. Each change sets the placement of a table or removes it with `placement: null`."
+      operationId: updateLayoutPlacements
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LayoutId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePlacementsRequest"
+      responses:
+        "200":
+          description: Placements updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LayoutResponse"
+        "400":
+          description: "Invalid request, an unknown table or zone is referenced, a table does not lie completely inside its zone, or tables overlap in the same zone in the resulting layout (plain text `Bad request.`)."
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: Bad request.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/LayoutNotFound"
+        "409":
+          $ref: "#/components/responses/LayoutConflict"
+
+  /floorplan:
+    get:
+      tags: [ Floor Plan ]
+      summary: Read the floor plan
+      description: Public. Without `layoutId`, the layout effective at the current time is shown; if none applies, all zones have no tables and all tables are unplaced.
+      operationId: getFloorPlan
+      parameters:
+        - name: layoutId
+          in: query
+          required: false
+          description: Id of the layout to show. Empty or blank values are treated as not given.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Floor plan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FloorPlan"
+        "404":
+          $ref: "#/components/responses/LayoutNotFound"
+      security: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    UserId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    ReservationId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    TableId:
+      name: tableId
+      in: path
+      required: true
+      schema:
+        type: string
+    ZoneId:
+      name: zoneId
+      in: path
+      required: true
+      schema:
+        type: string
+    LayoutId:
+      name: layoutId
+      in: path
+      required: true
+      schema:
+        type: string
+
+  responses:
+    BadRequest:
+      description: Invalid request or domain validation failed.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Bad request.
+    Unauthorized:
+      description: Missing or invalid bearer token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+          example:
+            message: Unauthorized
+    Forbidden:
+      description: Authenticated user lacks the required role.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+          example:
+            message: Forbidden
+    AuthBadRequest:
+      description: Invalid auth request.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+    AuthInvalidToken:
+      description: Invalid or expired token.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+          example:
+            message: Invalid or expired token.
+    AuthConflict:
+      description: An account with those contact details already exists.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+          example:
+            message: An account with those contact details already exists.
+    AuthServiceUnavailable:
+      description: Account registration is unavailable until email delivery is configured.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+          example:
+            message: Account registration is unavailable until email delivery is configured.
+    AdminSetupUnavailable:
+      description: Admin setup is not available.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Message"
+          example:
+            message: Admin setup is not available.
+    ReservationNotFound:
+      description: Reservation not found.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Reservation not found.
+    ZoneNotFound:
+      description: Zone not found.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Zone not found.
+    LayoutNotFound:
+      description: Layout not found.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Layout not found.
+    ZoneConflict:
+      description: Zone was changed concurrently.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Zone was changed concurrently. Please retry.
+    LayoutConflict:
+      description: Layout was changed concurrently.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Layout was changed concurrently. Please retry.
+    InternalServerError:
+      description: Unexpected error, for example an unknown table id or an invalid table name, reason or setup status.
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: Internal server error.
+
+  schemas:
+    Message:
+      type: object
+      required: [ message ]
+      properties:
+        message:
+          type: string
+    ErrorField:
+      type: object
+      required: [ error ]
+      properties:
+        error:
+          type: string
+    Link:
+      type: object
+      required: [ rel, href ]
+      properties:
+        rel:
+          type: string
+        href:
+          type: string
+    DiscoveryResponse:
+      type: object
+      required: [ links ]
+      properties:
+        links:
+          type: array
+          items:
+            $ref: "#/components/schemas/Link"
+
+    UserRole:
+      type: string
+      enum: [ USER, STAFF, ADMIN ]
+    AuthenticatedUser:
+      type: object
+      required: [ id, name, roles ]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserRole"
+    PendingUser:
+      type: object
+      required: [ id, name, roles, is_verified ]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserRole"
+        is_verified:
+          type: boolean
+    ManagedUser:
+      type: object
+      required: [ id, name, email, roles ]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          description: Masked email address, for example `a***@example.com`.
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/UserRole"
+    RegisterRequest:
+      type: object
+      required: [ name, email ]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          format: email
+    RegistrationResponse:
+      type: object
+      required: [ user ]
+      properties:
+        user:
+          $ref: "#/components/schemas/PendingUser"
+    CompleteRegistrationRequest:
+      type: object
+      required: [ verificationToken, phone, password ]
+      properties:
+        verificationToken:
+          type: string
+        phone:
+          type: string
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+    LoginRequest:
+      type: object
+      required: [ email, password ]
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+    LoginResponse:
+      type: object
+      required: [ token, user ]
+      properties:
+        token:
+          type: string
+          description: JWT bearer token.
+        user:
+          $ref: "#/components/schemas/AuthenticatedUser"
+    RegisterInitialAdminRequest:
+      type: object
+      required: [ setupToken, name, email ]
+      properties:
+        setupToken:
+          type: string
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+    PromoteInitialAdminRequest:
+      type: object
+      required: [ setupToken, email, password ]
+      properties:
+        setupToken:
+          type: string
+        email:
+          type: string
+        password:
+          type: string
+    UpdateUserRolesRequest:
+      type: object
+      required: [ roles ]
+      properties:
+        roles:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/UserRole"
+
+    ReservationStatus:
+      type: string
+      enum: [ PENDING, CONFIRMED, SEATED, COMPLETED, CANCELLED, NO_SHOW ]
+    ReservationTableLink:
+      type: object
+      required: [ tableId ]
+      properties:
+        tableId:
+          type: string
+    Reservation:
+      type: object
+      required: [ id, at, userId, quantity ]
+      properties:
+        id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+        userId:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+        tables:
+          type: [ array, "null" ]
+          items:
+            $ref: "#/components/schemas/ReservationTableLink"
+        status:
+          $ref: "#/components/schemas/ReservationStatus"
+    ReservationResponse:
+      type: object
+      required: [ reservation ]
+      properties:
+        reservation:
+          $ref: "#/components/schemas/Reservation"
+    CreateReservationRequest:
+      type: object
+      required: [ at, quantity ]
+      properties:
+        at:
+          type: string
+          description: Date and time of the reservation.
+        quantity:
+          type: integer
+          minimum: 1
+    ReservationAccepted:
+      type: object
+      required: [ msg, id, status ]
+      properties:
+        msg:
+          type: string
+          const: Reservation accepted.
+        id:
+          type: string
+        status:
+          $ref: "#/components/schemas/ReservationStatus"
+
+    TableSetupStatus:
+      type: string
+      enum: [ UNKNOWN, SET_UP, STORED, BROKEN, MISSING, ORDERED ]
+    Table:
+      type: object
+      required: [ id, isActive, isCommunityTable, maxCapacity, minCapacity, name, setupStatus, shape, width, depth, height ]
+      properties:
+        id:
+          type: string
+        isActive:
+          type: boolean
+        isCommunityTable:
+          type: boolean
+        maxCapacity:
+          type: integer
+        minCapacity:
+          type: integer
+        name:
+          type: string
+        setupStatus:
+          $ref: "#/components/schemas/TableSetupStatus"
+        shape:
+          type: string
+        width:
+          type: integer
+          minimum: 1
+          description: Width in centimeters.
+        depth:
+          type: integer
+          minimum: 1
+          description: Depth in centimeters.
+        height:
+          type: integer
+          minimum: 1
+          description: Height in centimeters.
+    ChangeTableRequest:
+      type: object
+      required: [ name, isActive, reason ]
+      properties:
+        name:
+          type: string
+        isActive:
+          type: boolean
+        reason:
+          type: string
+        tableStatus:
+          $ref: "#/components/schemas/TableSetupStatus"
+        communityTable:
+          type: boolean
+
+    ReservationTaskType:
+      type: string
+      enum: [ PREPARE_TABLE, CLARIFY_TABLE_STATUS, PREPARE_COMBINATION ]
+    ReservationTaskStatus:
+      type: string
+      enum: [ OPEN, DONE ]
+    CompletionBlocker:
+      type: object
+      required: [ code, tableIds, message ]
+      properties:
+        code:
+          type: string
+          enum: [ TABLE_STATUS_UNKNOWN, TABLE_NOT_SET_UP, TABLE_OCCUPIED ]
+        tableIds:
+          type: array
+          items:
+            type: string
+        message:
+          type: string
+    ReservationTask:
+      type: object
+      required: [ id, reservationId, tableIds, taskType, status, reason, dueAt, createdBy, createdAt, version ]
+      properties:
+        id:
+          type: string
+        reservationId:
+          type: string
+        tableIds:
+          type: array
+          items:
+            type: string
+        taskType:
+          $ref: "#/components/schemas/ReservationTaskType"
+        status:
+          $ref: "#/components/schemas/ReservationTaskStatus"
+        reason:
+          type: string
+        dueAt:
+          type: string
+          format: date-time
+        note:
+          type: string
+        createdBy:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+        blockedHints:
+          type: array
+          items:
+            $ref: "#/components/schemas/CompletionBlocker"
+
+    Zone:
+      type: object
+      required: [ id, name, width, depth, isActive ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        width:
+          type: integer
+          minimum: 1
+          description: Width of the zone in centimeters (cm).
+        depth:
+          type: integer
+          minimum: 1
+          description: Depth of the zone in centimeters (cm).
+        isActive:
+          type: boolean
+    ZoneResponse:
+      type: object
+      required: [ zone ]
+      properties:
+        zone:
+          $ref: "#/components/schemas/Zone"
+    CreateZoneRequest:
+      type: object
+      required: [ name, width, depth ]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        width:
+          type: integer
+          minimum: 1
+          description: Width of the zone in centimeters (cm).
+        depth:
+          type: integer
+          minimum: 1
+          description: Depth of the zone in centimeters (cm).
+    UpdateZoneRequest:
+      type: object
+      required: [ name, width, depth, isActive, reason ]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        width:
+          type: integer
+          minimum: 1
+        depth:
+          type: integer
+          minimum: 1
+        isActive:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 255
+
+    Rotation:
+      type: integer
+      enum: [ 0, 90, 180, 270 ]
+      description: Rotation angle of the table in degrees.
+    TablePlacement:
+      type: object
+      required: [ tableId, zoneId, x, y, rotation ]
+      properties:
+        tableId:
+          type: string
+          format: uuid
+        zoneId:
+          type: string
+          format: uuid
+        x:
+          type: integer
+          minimum: 0
+          description: X coordinate of the top-left corner of the table after rotation, in centimeters, relative to the zone.
+        y:
+          type: integer
+          minimum: 0
+          description: Y coordinate of the top-left corner of the table after rotation, in centimeters, relative to the zone.
+        rotation:
+          $ref: "#/components/schemas/Rotation"
+    Layout:
+      type: object
+      required: [ id, name, isActive, activeFrom, placements ]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        isActive:
+          type: boolean
+        activeFrom:
+          type: string
+          format: date-time
+        activeUntil:
+          type: string
+          format: date-time
+          description: Omitted if the layout has no end.
+        placements:
+          type: array
+          items:
+            $ref: "#/components/schemas/TablePlacement"
+    LayoutResponse:
+      type: object
+      required: [ layout ]
+      properties:
+        layout:
+          $ref: "#/components/schemas/Layout"
+    CreateLayoutRequest:
+      type: object
+      required: [ name, activeFrom ]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        activeFrom:
+          type: string
+          description: Start of the layout period (date string).
+        activeUntil:
+          type: [ string, "null" ]
+          description: Optional end of the layout period; must be after activeFrom.
+        isActive:
+          type: boolean
+          description: Defaults to false.
+    UpdateLayoutRequest:
+      type: object
+      required: [ name, isActive, reason ]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 255
+        isActive:
+          type: boolean
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 255
+    PlacementCommand:
+      type: object
+      required: [ zoneId, x, y, rotation ]
+      properties:
+        zoneId:
+          type: string
+        x:
+          type: integer
+          minimum: 0
+        y:
+          type: integer
+          minimum: 0
+        rotation:
+          $ref: "#/components/schemas/Rotation"
+    PlacementChange:
+      type: object
+      required: [ tableId, placement ]
+      properties:
+        tableId:
+          type: string
+        placement:
+          description: New placement of the table, or null to remove the table from the layout.
+          oneOf:
+            - $ref: "#/components/schemas/PlacementCommand"
+            - type: "null"
+    UpdatePlacementsRequest:
+      type: object
+      required: [ placements, reason ]
+      properties:
+        placements:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/PlacementChange"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 255
+
+    PlacedTable:
+      allOf:
+        - $ref: "#/components/schemas/TablePlacement"
+        - type: object
+          required: [ name, shape, width, depth, height, minCapacity, maxCapacity, isActive ]
+          properties:
+            name:
+              type: string
+            shape:
+              type: string
+            width:
+              type: integer
+              minimum: 1
+              description: Width in centimeters before rotation.
+            depth:
+              type: integer
+              minimum: 1
+              description: Depth in centimeters before rotation.
+            height:
+              type: integer
+              minimum: 1
+              description: Height in centimeters.
+            minCapacity:
+              type: integer
+            maxCapacity:
+              type: integer
+            isActive:
+              type: boolean
+    ZoneLayout:
+      allOf:
+        - $ref: "#/components/schemas/Zone"
+        - type: object
+          required: [ tables, combinations ]
+          properties:
+            tables:
+              type: array
+              items:
+                $ref: "#/components/schemas/PlacedTable"
+            combinations:
+              type: array
+              description: Always empty in the current implementation.
+              items: {}
+    FloorPlan:
+      type: object
+      required: [ zones, unplacedTables ]
+      properties:
+        layoutId:
+          type: string
+          format: uuid
+          description: Id of the layout whose placements are shown; omitted if no layout applies.
+        layoutName:
+          type: string
+          description: Name of the layout whose placements are shown; omitted if no layout applies.
+        zones:
+          type: array
+          items:
+            $ref: "#/components/schemas/ZoneLayout"
+        unplacedTables:
+          type: array
+          items:
+            $ref: "#/components/schemas/Table"

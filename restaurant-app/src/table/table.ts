@@ -10,6 +10,16 @@ export function isTableSetupStatus(value: unknown): value is TableSetupStatus {
     return typeof value === "string" && SETUP_STATUSES.has(value);
 }
 
+export type TableDimensions = { width: number; depth: number; height: number };
+
+export function defaultTableDimensions(shape: string): TableDimensions {
+    switch (shape) {
+        case "round": return {width: 100, depth: 100, height: 75};
+        case "rectangle": return {width: 120, depth: 80, height: 75};
+        default: return {width: 80, depth: 80, height: 75};
+    }
+}
+
 export type TableDtoProps = {
     minCapacity?: number;
     maxCapacity?: number;
@@ -20,6 +30,9 @@ export type TableDtoProps = {
     setupStatus?: TableSetupStatus;
     id?: string;
     reservations?: Reservation[];
+    width?: number;
+    depth?: number;
+    height?: number;
 };
 
 /**
@@ -38,6 +51,9 @@ export default interface Table {
     maxCapacity: number;
     name: string;
     shape: string;
+    readonly width: number;
+    readonly depth: number;
+    readonly height: number;
     isCommunityTable: boolean;
     isActive: boolean;
     setupStatus: TableSetupStatus;
@@ -51,6 +67,10 @@ export class TableEntity implements Table {
         this.name = name;
         this.isCommunityTable = isCommunityTable;
         this.shape = shape;
+        const dimensions = defaultTableDimensions(shape);
+        this.width = dimensions.width;
+        this.depth = dimensions.depth;
+        this.height = dimensions.height;
         this.isActive = isActive;
         this.setupStatus = setupStatus;
     }
@@ -63,6 +83,9 @@ export class TableEntity implements Table {
     name = "Standard";
     setupStatus: TableSetupStatus = "UNKNOWN";
     shape = "unspecified";
+    readonly width: number;
+    readonly depth: number;
+    readonly height: number;
 
     fits(seating: Seating): boolean {
         return this.minCapacity <= seating.quantity && this.maxCapacity >= seating.quantity;
@@ -75,6 +98,9 @@ export class TableDto implements Table {
     private readonly _maxCapacity: number;
     private readonly _name: string;
     private readonly _shape: string;
+    private readonly _width: number;
+    private readonly _depth: number;
+    private readonly _height: number;
     private readonly _communityTable: boolean;
     private readonly _isActive: boolean;
     private readonly _setupStatus: TableSetupStatus;
@@ -90,6 +116,10 @@ export class TableDto implements Table {
         this._maxCapacity = props.maxCapacity ?? this._minCapacity;
         this._name = props.name ?? "Standard";
         this._shape = props.shape ?? "unspecified";
+        const dimensions = defaultTableDimensions(this._shape);
+        this._width = props.width ?? dimensions.width;
+        this._depth = props.depth ?? dimensions.depth;
+        this._height = props.height ?? dimensions.height;
         this._communityTable = props.communityTable ?? false;
         this._isActive = props.isActive ?? true;
         this._setupStatus = props.setupStatus ?? "UNKNOWN";
@@ -120,6 +150,10 @@ export class TableDto implements Table {
         return this._shape;
     }
 
+    get width(): number { return this._width; }
+    get depth(): number { return this._depth; }
+    get height(): number { return this._height; }
+
     get isCommunityTable(): boolean {
         return this._communityTable;
     }
@@ -142,7 +176,10 @@ export class TableDto implements Table {
             minCapacity: this.minCapacity,
             name: this.name,
             setupStatus: this.setupStatus,
-            shape: this.shape
+            shape: this.shape,
+            width: this.width,
+            depth: this.depth,
+            height: this.height
         };
     }
 }

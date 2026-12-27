@@ -90,6 +90,30 @@ describe('Restaurant', () => {
           "rel": "urn:changeTableStatus",
         },
         {
+          "href": `http://${host}:3000/zones`,
+          "rel": "urn:zones",
+        },
+        {
+          "href": `http://${host}:3000/zones/{zoneId}`,
+          "rel": "urn:updateZone",
+        },
+        {
+          "href": `http://${host}:3000/layouts`,
+          "rel": "urn:layouts",
+        },
+        {
+          "href": `http://${host}:3000/layouts/{layoutId}`,
+          "rel": "urn:layout",
+        },
+        {
+          "href": `http://${host}:3000/layouts/{layoutId}/placements`,
+          "rel": "urn:updateLayoutPlacements",
+        },
+        {
+          "href": `http://${host}:3000/floorplan`,
+          "rel": "urn:floorPlan",
+        },
+        {
           "href": `http://${host}:3000/tables/tasks`,
           "rel": "urn:reservationTasks",
         },

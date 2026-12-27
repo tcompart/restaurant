@@ -16,6 +16,13 @@ Docker build context are also in this directory; run `fly deploy --ha=false --no
 * `npm run test:bdd` – executable Cucumber acceptance scenarios (also run in GitHub Actions).
 * https://medium.com/rahasak/container-vulnerability-scan-with-syft-and-grype-f4ec9cd4d7f1
 
+**Test database safety:** Database-backed tests delete data, including users,
+reservations, tables, zones and layouts. Run them only against a dedicated
+disposable database. Existing shell variables such as `DATABASE_URL`,
+`AUTH_DATABASE_URL` and `RESERVATION_DATABASE_URL` take precedence over
+`config/env.LOCAL`; verify all three targets before running database tests or
+`npm run test:bdd:docker`.
+
 ### Environment variables
 
 The application does not include credentials in its Docker image. Set local
@@ -52,7 +59,8 @@ protected runtime secrets, such as Fly.io secrets, not in a checked-in file.
 
 | Variable | Required when | Purpose |
 |---|---|---|
-| `NODE_ENV` | Optional locally; set to `PROD` in production | `PROD` selects database repositories and MailerSend. The check is case-insensitive. Other values, including `LOCAL` and `test`, select in-memory repositories. |
+| `NODE_ENV` | Optional locally; set to `PROD` in production | `PROD` selects database repositories and MailerSend. The check is case-insensitive. Other values, including `LOCAL` and `test`, use in-memory repositories by default. |
+| `STORAGE_PROVIDER` | Optional outside `PROD` | Set to `postgres` to use database repositories locally; defaults to `memory`. `PROD` always uses PostgreSQL. |
 | `PORT` | Optional | HTTP port; defaults to `3000`. |
 | `AUTH_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `auth_service` role, restricted to the `auth` schema. |
 | `RESERVATION_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `reservation_service` role. |
@@ -120,9 +128,10 @@ register again with the same email address. A resend/recovery flow is not yet
 implemented; restarting the backend does not resolve this in production.
 Do not treat registration as operationally complete until recovery is available.
 
-When `NODE_ENV` is not `PROD`, reservations use a shared in-memory repository:
-they are visible to subsequent requests in the same server process but are lost
-when the server restarts. Each server process has its own separate data.
+When the storage provider is `memory`, reservations use a shared in-memory
+repository: they are visible to subsequent requests in the same server
+process but are lost when the server restarts. Each server process has its own
+separate data.
 
 ## Table inventory
 
@@ -138,21 +147,29 @@ when the server restarts. Each server process has its own separate data.
   ```json
   {
     "tableTypes": [
-      {"name": "Two-seater", "shape": "square", "minCapacity": 1, "maxCapacity": 2, "quantity": 6, "communityTable": false},
-      {"name": "Four-seater", "shape": "square", "minCapacity": 1, "maxCapacity": 4, "quantity": 4, "communityTable": false},
-      {"name": "Round table", "shape": "round", "minCapacity": 1, "maxCapacity": 8, "quantity": 2, "communityTable": false},
-      {"name": "Large round table", "shape": "round", "minCapacity": 1, "maxCapacity": 12, "quantity": 1, "communityTable": false}
+      {"name": "Square", "shape": "square", "width": 80, "depth": 80, "height": 75, "minCapacity": 1, "maxCapacity": 2, "quantity": 6, "communityTable": false},
+      {"name": "Rectangular", "shape": "rectangle", "width": 120, "depth": 80, "height": 75, "minCapacity": 1, "maxCapacity": 4, "quantity": 4, "communityTable": false},
+      {"name": "Round", "shape": "round", "width": 100, "depth": 100, "height": 75, "minCapacity": 1, "maxCapacity": 8, "quantity": 2, "communityTable": false},
+      {"name": "Unspecified", "shape": "unspecified", "width": 80, "depth": 80, "height": 75, "minCapacity": 1, "maxCapacity": 4, "quantity": 1, "communityTable": false}
     ]
   }
   ```
 
 * Each entry requires non-empty `name` and `shape` strings, positive integer
   capacities with `minCapacity <= maxCapacity`, a positive integer `quantity`,
-  and a boolean `communityTable`. A maximum of 10,000 tables can be configured.
+  and a boolean `communityTable`. A maximum of 100 tables can be configured.
   An invalid or missing file prevents startup. Shape and name are descriptive;
   capacity and the community flag determine seating. A normal table is
   exclusive to one party, while a community table can seat multiple parties up
   to its capacity. The configured minimum applies to each party.
+* `width`, `depth`, and `height` are positive integer centimeters and may be
+  set freely together; round tables require equal width and depth. If all three
+  are omitted, defaults are round 100×100×75, square 80×80×75, rectangle
+  120×80×75, and all other shapes 80×80×75 cm. Older `TABLE_CREATED` events
+  without dimensions use the same defaults on replay. These are estimates:
+  verify them against real inventory before production use. Editing the
+  configuration does not update tables already imported into the event store;
+  individual correction of legacy dimensions is not implemented yet.
 * For Docker, mount a configuration file into the container and set
   `TABLE_CONFIG_FILE` to its container path before the first start.
 * Every reservation is stored with its assigned tables, preferring the smallest
@@ -182,6 +199,11 @@ when the server restarts. Each server process has its own separate data.
   positive integer.
 
 ## HTTP API overview
+
+The complete HTTP API contract (Discovery, Auth, Admin, Reservations, Tables,
+Reservation Tasks, Zones, Layouts, and Floor Plan) is documented as an OpenAPI
+3.1.0 specification in [`openapi/openapi.yaml`](openapi/openapi.yaml) and can
+be validated with `npx @redocly/cli lint openapi/openapi.yaml`.
 
 * Base URLs in this project are relative to the running server, for example
   `http://localhost:8080` when started with `npm run dev`.
@@ -317,6 +339,28 @@ when the server restarts. Each server process has its own separate data.
   * `409` when deactivation or the community switch is blocked by future or
     still running reservations, or when the table was changed concurrently (retry).
 
+### Zones, layouts, and floor plan
+
+* `GET/POST /zones` and `PATCH /zones/:zoneId` manage zones for `STAFF` and `ADMIN`.
+* `GET/POST /layouts`, `GET/PATCH /layouts/:layoutId`, and
+  `PATCH /layouts/:layoutId/placements` manage layouts and placements for
+  `STAFF` and `ADMIN`. New layouts default to inactive; their validity period
+  can currently only be set on creation. Writes use internal locking and stream
+  version checks between the service's read and write; a detected concurrency
+  conflict returns `409`. The API does
+  not detect changes based on stale client views, so later updates can overwrite
+  earlier ones. ETag/If-Match support is planned for a future iteration.
+* `GET /floorplan` is currently public. It selects the active layout for the
+  current time, or accepts `?layoutId=` to read a specific layout, including
+  an inactive or future one. Placed entries include IDs, coordinates, names,
+  shapes, dimensions, capacities and active status. The intended
+  public access policy is still to be decided.
+* Placement updates reject tables that do not lie completely inside their zone
+  and tables that overlap another table in the same zone (`400`); tables may
+  touch at their edges. The check uses the resulting state of the whole batch.
+  This is an initial vertical slice: confirmed combinations are not yet implemented. Deactivation is not yet
+  blocked by placements in the current layout.
+
 ### Reservation task endpoints
 
 * Tasks are generated automatically by the reservation flow (system-created),
@@ -340,7 +384,11 @@ when the server restarts. Each server process has its own separate data.
 
 ## CI/CD (GitHub Actions)
 
-On GitHub, the `build.yml` workflow runs on every push and pull request. It builds the Docker image with the required secrets, runs unit tests and BDD scenarios, and deploys to Fly.io if the branch is `main`. The workflow uses a local PostgreSQL database for testing and migration deployment.
+On GitHub, the `build.yml` workflow runs for non-Markdown pushes to `main`,
+pull requests targeting `main`, and manual dispatches. It runs unit, integration
+and BDD tests against a local PostgreSQL database. A manual dispatch also runs
+the database backup workflow before migrating and deploying to Fly.io; pushes
+to `main` do not automatically deploy.
 
 The deployment pipeline runs `prisma generate` and `prisma migrate deploy` before starting the app. The container never gets the admin URL; role passwords are set by the CI deploy job (`scripts/set-role-passwords.cjs`).
 
