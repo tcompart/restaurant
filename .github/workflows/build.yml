@@ -10,6 +10,10 @@ on:
     paths-ignore:
       - '**.md'
 
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'restaurant-release' || format('restaurant-ci-{0}', github.run_id) }}
+  cancel-in-progress: false
+
 jobs:
   restaurant-build:
     name: Restaurant - Build and Test
