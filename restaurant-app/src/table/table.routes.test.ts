@@ -1,9 +1,9 @@
 import {someUserId} from "../auth/auth.test.fixture";
 import {Request} from 'express';
 import {changeTableStatusRoute, getTablesRoute} from "./table.routes";
-import {InMemoryEventStore} from "./history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";
-import {TableConcurrencyError} from "../error/errorHandling";
+import {ConcurrencyError} from "../error/errorHandling";
 import {createResponse, sentJson, stubServices} from "../http/http.test.fixture";
 
 describe('table routes', () => {
@@ -93,7 +93,7 @@ describe('table routes', () => {
 
   test('does not echo the table id in a conflict response', async () => {
     const table = await firstTable();
-    jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError('<script>alert(1)</script>'));
+    jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new ConcurrencyError('TABLE', '<script>alert(1)</script>'));
     const req = {
       params: {tableId: table.id},
       body: {name: 'Bar', isActive: true, reason: 'Renamed'}
@@ -102,12 +102,12 @@ describe('table routes', () => {
 
     await changeTableStatusRoute()(req, res);
 
-    expect(res.send).toHaveBeenCalledWith('Table was changed concurrently. Please retry.');
+    expect(res.send).toHaveBeenCalledWith('Changed concurrently. Please retry.');
   });
 
   test('rejects a concurrent table change with 409', async () => {
     const table = await firstTable();
-    jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new TableConcurrencyError(table.id));
+    jest.spyOn(tableEvents, 'append').mockRejectedValueOnce(new ConcurrencyError('TABLE', table.id));
     const req = {
       params: {tableId: table.id},
       body: {name: 'Bar', isActive: true, reason: 'Renamed'}

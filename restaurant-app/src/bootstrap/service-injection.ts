@@ -1,4 +1,4 @@
-import {DatabaseEventRepository, EventStore, InMemoryEventStore} from "../table/history/event.repository";
+import {DatabaseEventStore, EventStore, InMemoryEventStore} from "../eventstore/event.store";
 import {DatabaseReservationTaskRepository, InMemoryReservationTaskRepository, ReservationTaskRepository} from "../reservationTask/reservation.task.repository";
 import {
     DatabaseReservationRepository,
@@ -18,7 +18,7 @@ import type {VerificationDelivery} from "../auth/auth.service";
 import {VerificationDeliveryUnavailableError} from "../auth/auth.errors";
 
 const reservationRepository = new InMemoryReservationRepository()
-const inMemoryTableEventStore = new InMemoryEventStore();
+const inMemoryEventStore = new InMemoryEventStore();
 const inMemoryReservationTaskRepository = new InMemoryReservationTaskRepository();
 const inMemoryAuthenticationRepository = new InMemoryAuthenticationRepository();
 const adminSetupStore = new AdminSetupStore();
@@ -29,7 +29,7 @@ let securityCodec: SecurityCodec | undefined;
 type DatabaseRepositories = {
     prisma: PrismaClient;
     reservations: DatabaseReservationRepository;
-    tableEvents: DatabaseEventRepository;
+    events: DatabaseEventStore;
     tasks: DatabaseReservationTaskRepository;
 };
 
@@ -43,7 +43,7 @@ function getDatabaseRepositories(): DatabaseRepositories {
         databaseRepositories = {
             prisma,
             reservations: new DatabaseReservationRepository(prisma),
-            tableEvents: new DatabaseEventRepository(prisma),
+            events: new DatabaseEventStore(prisma),
             tasks: new DatabaseReservationTaskRepository(prisma)
         };
     }
@@ -76,9 +76,9 @@ export function getReservationRepository(): ReservationRepository {
     return usesPostgresStorage() ? getDatabaseRepositories().reservations : reservationRepository;
 }
 
-/** The table event store is the single source of truth for tables; read them through a TableView. */
-export function getTableEventStore(): EventStore {
-    return usesPostgresStorage() ? getDatabaseRepositories().tableEvents : inMemoryTableEventStore;
+/** The central event store is the single source of truth for tables; read them through a TableView. */
+export function getEventStore(): EventStore {
+    return usesPostgresStorage() ? getDatabaseRepositories().events : inMemoryEventStore;
 }
 
 export function getReservationTaskRepository(): ReservationTaskRepository {

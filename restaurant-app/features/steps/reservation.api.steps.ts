@@ -6,7 +6,7 @@ import {PrismaClient} from "@prisma/client";
 import app from "../../src/app";
 import {closeDatabaseConnections} from "../../src/bootstrap/service-injection";
 import {createAuthPrismaClient, createPrismaClient} from "../../src/prisma/client";
-import {DatabaseEventRepository} from "../../src/table/history/event.repository";
+import {DatabaseEventStore} from "../../src/eventstore/event.store";
 import {deleteAllTables, saveTable} from "../../src/table/table.test.fixture";
 import {someUserId} from "../../src/auth/auth.test.fixture";
 import {TableDto} from "../../src/table/table";
@@ -108,7 +108,7 @@ After({tags: "@api"}, async function (this: World) {
 });
 
 Given("the database contains only a {word} table for {int} people", async function (this: World, kind: string, capacity: number) {
-    await saveTable(new DatabaseEventRepository(state(this).prisma), new TableDto({
+    await saveTable(new DatabaseEventStore(state(this).prisma), new TableDto({
         minCapacity: 1,
         maxCapacity: capacity,
         name: `API ${kind}`,

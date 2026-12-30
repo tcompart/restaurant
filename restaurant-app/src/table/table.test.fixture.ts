@@ -1,6 +1,6 @@
 import {PrismaClient} from "@prisma/client";
 import Table, {TableDto, TableDtoProps, TableSetupStatus} from "./table";
-import {EventStore} from "./history/event.repository";
+import {EventStore} from "../eventstore/event.store";
 import {createTableCreatedEventFrom, createTableSetupStatusChangedEvent} from "./history/event";
 
 /** Records TABLE_CREATED for every given table and returns them as stored. */
@@ -40,17 +40,17 @@ export function createDefaultTable(id?: string): TableDto {
 }
 
 export async function changeSetupStatus(eventStore: EventStore, table: Table, newSetupStatus: TableSetupStatus): Promise<void> {
-    await eventStore.appendEvent(createTableSetupStatusChangedEvent(
+    await eventStore.append([createTableSetupStatusChangedEvent(
         table.id, "test", new Date(), {oldSetupStatus: table.setupStatus, newSetupStatus}, "test"
-    ));
+    )]);
 }
 
-/** Removes all tables, their history and every link to them (in foreign key order). */
+/** Removes all tables, their event streams and every link to them (in foreign key order). */
 export async function deleteAllTables(prisma: PrismaClient): Promise<void> {
     await prisma.$transaction([
         prisma.reservationTaskTable.deleteMany(),
         prisma.reservationTable.deleteMany(),
-        prisma.tableHistory.deleteMany(),
+        prisma.event.deleteMany({where: {streamType: "TABLE"}}),
         prisma.table.deleteMany()
     ]);
 }

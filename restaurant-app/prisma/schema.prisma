@@ -51,7 +51,6 @@ model Table {
   id           String                 @id @default(uuid())
   reservations ReservationTable[]
   tasks        ReservationTaskTable[]
-  history      TableHistory[]
 
   @@schema("public")
 }
@@ -112,30 +111,43 @@ model ReservationTable {
   @@schema("public")
 }
 
-enum TableHistoryEvent {
-  TABLE_CREATED
-  TABLE_ACTIVATED
-  TABLE_DEACTIVATED
-  TABLE_SETUP_STATUS_CHANGED
-  TABLE_STATE_CHANGED
-  TABLE_NAME_CHANGED
+/// Central event store: the events of all streams (tables, later zones and layouts), each stream versioned on its own.
+/// The position orders all events globally; it is gapless and follows the commit order.
+model Event {
+  id         String   @id @default(uuid())
+  position   Int      @unique
+  streamType String   @db.VarChar(50)
+  streamId   String
+  version    Int
+  eventType  String   @db.VarChar(100)
+  createdAt  DateTime @default(now())
+  createdBy  String   @db.VarChar(255)
+  occurredAt DateTime
+  reason     String?  @db.VarChar(255)
+  payload    Json
+
+  @@unique([streamType, streamId, version])
+  @@schema("public")
+}
+
+/// Single counter row (id = 1) holding the last assigned event position; its row lock serializes appends.
+model EventPosition {
+  id    Int @id
+  value Int
 
   @@schema("public")
 }
 
-model TableHistory {
-  id         String            @id @default(uuid())
-  eventType  TableHistoryEvent
-  tableId    String
-  version    Int
-  createdAt  DateTime          @default(now())
-  createdBy  String            @db.VarChar(255)
-  occurredAt DateTime
-  reason     String?           @db.VarChar(255)
-  payload    Json
-  table      Table             @relation(fields: [tableId], references: [id], onDelete: Restrict)
+/// State of a projection up to an event position; a cache that can always be rebuilt from the events.
+model Snapshot {
+  id                String   @id @default(uuid())
+  projection        String   @db.VarChar(100)
+  projectionVersion Int
+  position          Int
+  state             Json
+  createdAt         DateTime @default(now())
 
-  @@unique([tableId, version])
+  @@unique([projection, projectionVersion, position])
   @@schema("public")
 }
 

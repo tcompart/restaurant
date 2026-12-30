@@ -1,6 +1,7 @@
 import Table, {TableDto, TableDtoProps, TableSetupStatus} from "../table";
-import {EventStore} from "./event.repository";
-import {TableHistoryEvent} from "./event";
+import {EventStore} from "../../eventstore/event.store";
+import {Projection, project, Snapshot} from "../../eventstore/projection";
+import {TableHistoryEvent, toTableEvent} from "./event";
 
 /** Setup states in which a table may be offered for reservations (tasks clarify or prepare the rest). */
 export const RESERVABLE_SETUP_STATUSES: ReadonlySet<TableSetupStatus> = new Set<TableSetupStatus>(["SET_UP", "STORED", "UNKNOWN"]);
@@ -19,34 +20,22 @@ function withChanges(table: Table, changes: Partial<TableDtoProps>): TableDto {
     });
 }
 
-export function applyEvent(table: Table | undefined, event: TableHistoryEvent): Table {
-    if (event.eventType === "TABLE_CREATED") {
-        return new TableDto({...event.payload, id: event.tableId});
-    }
+function existing(table: Table | undefined, event: TableHistoryEvent): Table {
     if (!table) {
-        throw new Error(`Received ${event.eventType} for unknown table ${event.tableId}`);
+        throw new Error(`Received ${event.eventType} for unknown table ${event.streamId}`);
     }
-    switch (event.eventType) {
-        case "TABLE_ACTIVATED":
-            return withChanges(table, {isActive: true});
-        case "TABLE_DEACTIVATED":
-            return withChanges(table, {isActive: false});
-        case "TABLE_SETUP_STATUS_CHANGED":
-            return withChanges(table, {setupStatus: event.payload.newSetupStatus});
-        case "TABLE_STATE_CHANGED":
-            return withChanges(table, {communityTable: event.payload.newState === "COMMUNITY"});
-        case "TABLE_NAME_CHANGED":
-            return withChanges(table, {name: event.payload.newName});
-    }
+    return table;
 }
 
-export function replay(events: TableHistoryEvent[]): Table[] {
-    const tables = new Map<string, Table>();
-    for (const event of events) {
-        tables.set(event.tableId, applyEvent(tables.get(event.tableId), event));
-    }
-    return [...tables.values()];
-}
+/** Builds the current state of a table from its events, one handler per event type. */
+export const TABLE_PROJECTION: Projection<TableHistoryEvent, Table> = {
+    TABLE_CREATED: (_table, event) => new TableDto({...event.payload, id: event.streamId}),
+    TABLE_ACTIVATED: (table, event) => withChanges(existing(table, event), {isActive: true}),
+    TABLE_DEACTIVATED: (table, event) => withChanges(existing(table, event), {isActive: false}),
+    TABLE_SETUP_STATUS_CHANGED: (table, event) => withChanges(existing(table, event), {setupStatus: event.payload.newSetupStatus}),
+    TABLE_STATE_CHANGED: (table, event) => withChanges(existing(table, event), {communityTable: event.payload.newState === "COMMUNITY"}),
+    TABLE_NAME_CHANGED: (table, event) => withChanges(existing(table, event), {name: event.payload.newName})
+};
 
 export interface TableView {
     getAllTables(): Promise<Table[]>;
@@ -65,31 +54,32 @@ export class TableViewService implements TableView {
     constructor(private readonly eventStore: EventStore) {}
 
     async getAllTables(): Promise<Table[]> {
-        return replay(await this.eventStore.getEvents());
+        const events = await this.eventStore.readStreams("TABLE");
+        return [...project(TABLE_PROJECTION, events.map(toTableEvent)).values()].map(snapshot => snapshot.state);
     }
 
     async findTableById(tableId: string): Promise<Table | null> {
-        const events = await this.eventStore.getEventsById(tableId);
-        return events.length === 0 ? null : replay(events)[0];
+        return (await this.findSnapshot(tableId))?.state ?? null;
     }
 
     async getTableById(tableId: string): Promise<Table> {
-        const table = await this.findTableById(tableId);
-        if (!table) {
-            throw new Error(`Table ${tableId} not found`);
-        }
-        return table;
+        return (await this.getVersionedTableById(tableId)).table;
     }
 
     async getVersionedTableById(tableId: string): Promise<{ table: Table; version: number }> {
-        const events = await this.eventStore.getEventsById(tableId);
-        if (events.length === 0) {
+        const snapshot = await this.findSnapshot(tableId);
+        if (!snapshot) {
             throw new Error(`Table ${tableId} not found`);
         }
-        return {table: replay(events)[0], version: events.at(-1)?.version ?? 0};
+        return {table: snapshot.state, version: snapshot.version};
     }
 
     async getActiveAndAvailableTables(): Promise<Table[]> {
         return (await this.getAllTables()).filter(t => t.isActive && RESERVABLE_SETUP_STATUSES.has(t.setupStatus));
+    }
+
+    private async findSnapshot(tableId: string): Promise<Snapshot<Table> | undefined> {
+        const events = await this.eventStore.readStream("TABLE", tableId);
+        return project(TABLE_PROJECTION, events.map(toTableEvent)).get(tableId);
     }
 }

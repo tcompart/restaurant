@@ -2,7 +2,7 @@ import {someUserId} from "../auth/auth.test.fixture";
 import ReservationTaskService from "./reservation.task.service";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
 import {TableSetupStatus} from "../table/table";
-import {InMemoryEventStore} from "../table/history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {TableViewService} from "../table/history/table.view.service";
 import {changeSetupStatus, storeTable} from "../table/table.test.fixture";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";

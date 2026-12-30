@@ -1,11 +1,11 @@
 import {Request, Response} from "express";
 import {TableController} from "./table.ctrl";
-import {getConfiguration, getReservationRepository, getTableEventStore} from "../bootstrap/service-injection";
+import {getConfiguration, getReservationRepository, getEventStore} from "../bootstrap/service-injection";
 import {BadRequest} from "../error/errorHandling";
 import {sendError, sendJson} from "../http/response";
 
 export function getTableController(
-    tableEvents = getTableEventStore(),
+    tableEvents = getEventStore(),
     reservationRepo = getReservationRepository()
 ) {
     return new TableController(tableEvents, reservationRepo, getConfiguration().seatingDuration);

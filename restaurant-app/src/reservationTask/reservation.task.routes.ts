@@ -6,14 +6,14 @@ import {TableViewService} from "../table/history/table.view.service";
 import {
     getReservationRepository,
     getReservationTaskRepository,
-    getTableEventStore
+    getEventStore
 } from "../bootstrap/service-injection";
 import {BadRequest, ReservationTaskBlockedError} from "../error/errorHandling";
 import {sendError, sendJson} from "../http/response";
 
 export function getReservationTaskController(
     taskRepo = getReservationTaskRepository(),
-    tableEvents = getTableEventStore(),
+    tableEvents = getEventStore(),
     reservationRepo = getReservationRepository()
 ) {
     return new ReservationTaskController(new ReservationTaskService(taskRepo, new TableViewService(tableEvents), reservationRepo));

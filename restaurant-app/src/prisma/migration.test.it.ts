@@ -5,10 +5,11 @@ import {randomUUID} from "node:crypto";
 import {PrismaClient} from "@prisma/client";
 import {createPrismaClient} from "./client";
 import {getDatabaseUrl} from "../bootstrap/environment";
-import {DatabaseEventRepository} from "../table/history/event.repository";
+import {DatabaseEventStore} from "../eventstore/event.store";
 import {TableViewService} from "../table/history/table.view.service";
 import TableService from "../table/table.service";
 import {TableDto} from "../table/table";
+import {createTableActivatedEvent} from "../table/history/event";
 
 const MIGRATIONS_DIR = join(__dirname, "../../prisma/migrations");
 const EVENT_STREAM_MIGRATION = "20261217100000_table_as_event_stream";
@@ -19,6 +20,7 @@ const MIGRATIONS = readdirSync(MIGRATIONS_DIR, {withFileTypes: true})
     .sort();
 const BEFORE_EVENT_STREAM = MIGRATIONS.filter(name => name < EVENT_STREAM_MIGRATION);
 const FROM_EVENT_STREAM = MIGRATIONS.filter(name => name >= EVENT_STREAM_MIGRATION && name < USER_MANAGEMENT_MIGRATION);
+const FROM_USER_MANAGEMENT = MIGRATIONS.filter(name => name >= USER_MANAGEMENT_MIGRATION);
 
 function databaseUrl(database: string): string {
     const url = new URL(getDatabaseUrl("postgresql://postgres:postgres@localhost:5432/postgres"));
@@ -103,7 +105,7 @@ describe("migration to the table event stream", () => {
         expect(columns.rows.map(row => row.column_name)).toEqual(["id"]);
 
         prisma = createPrismaClient(databaseUrl(database));
-        const eventStore = new DatabaseEventRepository(prisma);
+        const eventStore = new DatabaseEventStore(prisma);
         const view = new TableViewService(eventStore);
         expect(await view.getAllTables()).toEqual([]);
 
@@ -207,8 +209,38 @@ describe("migration to the table event stream", () => {
             return prisma;
         };
 
+        const migrateToLatest = () => withClient(databaseUrl(database), client => applyMigrations(client, FROM_USER_MANAGEMENT));
+
+        test("the central event store takes over every table stream unchanged", async () => {
+            const columns = `"id", "eventType"::text, "version", "createdAt"::text, "createdBy", "occurredAt"::text, "reason", "payload"`;
+            const query = (sql: string) => withClient(databaseUrl(database), async client => (await client.query(sql)).rows);
+            const history = await query(`SELECT ${columns}, 'TABLE' AS "streamType", "tableId" AS "streamId" FROM "TableHistory" ORDER BY "id"`);
+
+            await migrateToLatest();
+
+            expect(history).not.toHaveLength(0);
+            await expect(query(`SELECT ${columns}, "streamType", "streamId" FROM "Event" ORDER BY "id"`)).resolves.toEqual(history);
+            await expect(query(`SELECT to_regclass('"TableHistory"') AS "table", to_regtype('"TableHistoryEvent"') AS "type"`))
+                .resolves.toEqual([{table: null, type: null}]);
+        });
+
+        test("numbers the existing events gaplessly in stream order and continues after them", async () => {
+            await migrateToLatest();
+            const events = await db().event.findMany({orderBy: {position: "asc"}});
+
+            expect(events.map(event => event.position)).toEqual(events.map((_event, index) => index + 1));
+            for (const table of tables) {
+                const versions = events.filter(event => event.streamId === table.id).map(event => event.version);
+                expect(versions).toEqual([...versions].sort((left, right) => left - right));
+            }
+
+            const [appended] = await new DatabaseEventStore(db()).append([createTableActivatedEvent("plain", "test", new Date())]);
+            expect(appended.position).toBe(events.length + 1);
+        });
+
         test("replaying every stream yields exactly the former table state", async () => {
-            const view = new TableViewService(new DatabaseEventRepository(db()));
+            await migrateToLatest();
+            const view = new TableViewService(new DatabaseEventStore(db()));
 
             const replayed = JSON.parse(JSON.stringify(await view.getAllTables()));
 
@@ -293,7 +325,8 @@ describe("migration to the table event stream", () => {
         });
 
         test("the migrated streams accept new events", async () => {
-            const eventStore = new DatabaseEventRepository(db());
+            await migrateToLatest();
+            const eventStore = new DatabaseEventStore(db());
             const view = new TableViewService(eventStore);
 
             const [event] = await new TableService(eventStore, view).updateTable("uninitialized", {name: "Neuer Name", isActive: true, reason: "Umbenannt"});

@@ -5,7 +5,7 @@ import {
     getConfiguration,
     getReservationRepository,
     getReservationTaskRepository,
-    getTableEventStore
+    getEventStore
 } from "../bootstrap/service-injection";
 import {BadRequest} from "../error/errorHandling";
 import {sendError, sendJson} from "../http/response";
@@ -17,7 +17,7 @@ const PARTY_SIZE = /^\d+$/;
 export function getReservationController(
     scope?: ReservationScope,
     reservationRepo = getReservationRepository(),
-    tableEvents = getTableEventStore(),
+    tableEvents = getEventStore(),
     taskRepo = getReservationTaskRepository()
 ) : ReservationController {
     return new ReservationController(reservationRepo, new TableViewService(tableEvents), getConfiguration(), taskRepo, scope);

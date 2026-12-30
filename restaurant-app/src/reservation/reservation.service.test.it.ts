@@ -1,7 +1,7 @@
 
 import {ReservationController} from "./reservation.ctlr";
 import {TooManyReservationError} from "../error/errorHandling";
-import {DatabaseEventRepository} from "../table/history/event.repository";
+import {DatabaseEventStore} from "../eventstore/event.store";
 import {TableViewService} from "../table/history/table.view.service";
 import {deleteAllTables, saveTable} from "../table/table.test.fixture";
 import {seedTestUser, someUserId} from "../auth/auth.test.fixture";
@@ -23,7 +23,7 @@ describe('reservation', () => {
 
         const prisma = createPrismaClient();
         const repository = new DatabaseReservationRepository(prisma);
-        const tableEvents = new DatabaseEventRepository(prisma);
+        const tableEvents = new DatabaseEventStore(prisma);
         const tableView = new TableViewService(tableEvents);
 
         beforeEach(async () => {
@@ -67,7 +67,7 @@ describe('reservation', () => {
        test('reads inclusive bounds across days', async () => {
            const from = new Date(2025, 2, 30, 12, 0);
            const to = new Date(2025, 3, 1, 12, 0);
-           for (const [at, name] of [
+           for (const [at] of [
                [new Date(2025, 2, 30, 11, 0), 'before'],
                [from, 'start'],
                [new Date(2025, 2, 31, 12, 0), 'middle'],

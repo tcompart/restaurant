@@ -3,8 +3,8 @@ import request from "supertest";
 import app from "./app";
 import os from "node:os";
 import * as services from "./bootstrap/service-injection";
-import {getConfiguration, getTableEventStore} from "./bootstrap/service-injection";
-import {InMemoryEventStore} from "./table/history/event.repository";
+import {getConfiguration, getEventStore} from "./bootstrap/service-injection";
+import {InMemoryEventStore} from "./eventstore/event.store";
 import {storeTable} from "./table/table.test.fixture";
 import TableInitializationService from "./table/table.initialization.service";
 import {InMemoryReservationRepository} from "./reservation/reservation.repository";
@@ -28,7 +28,7 @@ describe('Restaurant', () => {
     ));
     jest.spyOn(controller, "verifyToken").mockResolvedValue({id: someUserId, name: "Test", roles: ["STAFF"]});
     jest.spyOn(authRoutes, "getAuthController").mockReturnValue(controller);
-    await new TableInitializationService(getTableEventStore())
+    await new TableInitializationService(getEventStore())
         .initializeTables(getConfiguration().tables);
   });
 
@@ -211,7 +211,7 @@ describe('Restaurant', () => {
     const tableDatabase = new InMemoryEventStore();
     await storeTable(tableDatabase, {maxCapacity: 10, name: 'Test Table', shape: 'square', setupStatus: 'SET_UP'});
     const repository = jest.spyOn(services, 'getReservationRepository').mockReturnValue(database);
-    const tableRepository = jest.spyOn(services, 'getTableEventStore').mockReturnValue(tableDatabase);
+    const tableRepository = jest.spyOn(services, 'getEventStore').mockReturnValue(tableDatabase);
     try {
       const at = new Date();
       at.setDate(at.getDate() + 1);

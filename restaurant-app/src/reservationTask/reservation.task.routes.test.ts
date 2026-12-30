@@ -1,6 +1,6 @@
 import {Request} from 'express';
 import {completeReservationTaskRoute, getReservationTasksRoute} from "./reservation.task.routes";
-import {InMemoryEventStore} from "../table/history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {changeSetupStatus} from "../table/table.test.fixture";
 import {InMemoryReservationTaskRepository} from "./reservation.task.repository";
 import {createQueryRequest, createResponse, sentJson, stubServices} from "../http/http.test.fixture";

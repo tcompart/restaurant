@@ -11,7 +11,7 @@ import {createAuthPrismaClient, createPrismaClient} from "./prisma/client";
 import {ReservationDTO} from "./reservation/reservation";
 import {DatabaseReservationRepository} from "./reservation/reservation.repository";
 import {InMemoryReservationTaskRepository} from "./reservationTask/reservation.task.repository";
-import {InMemoryEventStore} from "./table/history/event.repository";
+import {InMemoryEventStore} from "./eventstore/event.store";
 import {AuthenticatedUser} from "./auth/user";
 
 const prisma = createPrismaClient();
@@ -46,7 +46,7 @@ describe("reservation access with PostgreSQL and real tokens", () => {
     function createSpyOns() {
         jest.spyOn(authRoutes, "getAuthController").mockReturnValue(new AuthController(service));
         jest.spyOn(services, "getReservationRepository").mockReturnValue(reservationRepository);
-        jest.spyOn(services, "getTableEventStore").mockReturnValue(new InMemoryEventStore());
+        jest.spyOn(services, "getEventStore").mockReturnValue(new InMemoryEventStore());
         jest.spyOn(services, "getReservationTaskRepository").mockReturnValue(new InMemoryReservationTaskRepository());
     }
 
