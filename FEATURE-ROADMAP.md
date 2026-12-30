@@ -307,11 +307,11 @@ Dieser Abschnitt gilt phasenübergreifend: Jedes Feature muss im produktiven Bet
 - Die App läuft vorerst privat ohne öffentliche IP und ist nur über das private Netz (Flycast) erreichbar.
 - Es läuft genau eine Instanz; gleichzeitige Anfragen sind pro Instanz begrenzt, damit die Datenbank nicht überlastet wird.
 - Die Migrationen werden beim Start des Containers angewendet.
+- **Backups:** Ein GitHub-Workflow ist für regelmäßige Datenbank-Dumps sowie vor Migration und Deployment eingerichtet; ein monatlicher Wiederherstellungstest ist vorgesehen.
 
 ### Nächste Schritte
 
 - **Automatisches Deployment von `main`:** Nach erfolgreichen Tests baut die Pipeline das Image und rollt es aus. Das Image wird in einer Registry abgelegt, damit es auch für andere Plattformen bereitsteht.
-- **Backups:** Zusätzlich zu den Snapshots der Plattform regelmäßige Datenbank-Dumps an einem anderen Ort; die Wiederherstellung wird erprobt. Die Tisch-Historie ist die einzige Quelle für den Tischzustand und darf nicht verloren gehen.
 - **Migrationen als eigener Deploy-Schritt:** Schlägt eine Migration fehl, wird nicht ausgerollt und die bisherige Version läuft weiter. Zugleich verkürzt sich der Start von rund 20 auf wenige Sekunden.
 - **Kosten senken:** Auch die Datenbank fährt bei Leerlauf herunter.
 
