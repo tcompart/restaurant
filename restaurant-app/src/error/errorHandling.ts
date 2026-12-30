@@ -88,10 +88,10 @@ export class ReservationStatusChangeError extends BaseError {
     }
 }
 
-export class TableConcurrencyError extends BaseError {
-    constructor(tableId: string) {
-        super(`Table ${tableId} was changed concurrently, please retry`);
-        this.name = "TableConcurrencyError";
+export class ConcurrencyError extends BaseError {
+    constructor(readonly streamType: string, readonly streamId: string) {
+        super(`Stream ${streamType}/${streamId} was changed concurrently`);
+        this.name = "ConcurrencyError";
     }
 }
 
@@ -114,7 +114,7 @@ const ERROR_RESPONSES: ReadonlyArray<ErrorResponse> = [
     [ReservationNotFoundError, 404, 'Reservation not found.'],
     [TooManyReservationError, 409, 'Too many reservations. Conflict.'],
     [ReservationStatusChangeError, 409, 'Reservation status cannot be changed this way.'],
-    [TableConcurrencyError, 409, 'Table was changed concurrently. Please retry.'],
+    [ConcurrencyError, 409, 'Changed concurrently. Please retry.'],
     [TableChangeBlockedError, 409, 'Table change is blocked by future reservations.']
 ];
 

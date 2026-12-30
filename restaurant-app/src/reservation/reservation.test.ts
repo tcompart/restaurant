@@ -7,7 +7,7 @@ import {TableDto} from "../table/table";
 import {BadRequest} from "../error/errorHandling";
 import {TimeOfDay} from "../time/timeOfDay";
 import dayjs from "dayjs";
-import {InMemoryEventStore} from "../table/history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {TableView, TableViewService} from "../table/history/table.view.service";
 import {createDefaultTable, storeTables} from "../table/table.test.fixture";
 import {InMemoryReservationRepository} from "./reservation.repository";

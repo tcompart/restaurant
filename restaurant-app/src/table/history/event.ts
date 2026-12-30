@@ -1,21 +1,13 @@
-import {TableHistoryEvent as PrismaTableHistoryEvent} from "@prisma/client";
-import Table, {TableSetupStatus} from "../table";
+import Table, {isTableSetupStatus, TableSetupStatus} from "../table";
+import {DomainEvent} from "../../eventstore/event";
 
 /**
- * Events are facts about a table that already happened (past tense). They are the single source of
- * truth for tables: the TableView replays them into Table objects. Only TableService decides which
- * events are written; everything else reads.
+ * Events are facts about a table that already happened (past tense), stored in the TABLE stream of the
+ * central event store with the table id as stream id. They are the single source of truth for tables:
+ * the TableView replays them into Table objects. Only TableService decides which events are written;
+ * everything else reads.
  */
-type EventBase<T extends PrismaTableHistoryEvent, P> = {
-    eventType: T;
-    tableId: string;
-    version?: number;
-    createdAt: Date;
-    createdBy: string;
-    occurredAt: Date;
-    reason?: string;
-    payload: P;
-};
+type EventBase<T extends string, P> = DomainEvent<"TABLE", T, P>;
 
 export type TableCreatedPayload = {
     name: string;
@@ -64,7 +56,7 @@ export function toTableState(isCommunityTable: boolean): TableState {
 }
 
 function base(tableId: string, createdBy: string, occurredAt: Date, reason?: string) {
-    return {tableId, createdAt: new Date(), createdBy, occurredAt, reason};
+    return {streamType: "TABLE" as const, streamId: tableId, createdAt: new Date(), createdBy, occurredAt, reason};
 }
 
 export function createTableCreatedEvent(
@@ -136,4 +128,53 @@ export function createTableStateChangedEvent(
     reason?: string
 ): TableStateChangedEvent {
     return {eventType: "TABLE_STATE_CHANGED", ...base(tableId, createdBy, occurredAt, reason), payload};
+}
+
+function textOrDefault(value: unknown, fallback: string): string {
+    return typeof value === "string" ? value : fallback;
+}
+
+function setupStatusOrDefault(value: unknown, fallback: TableSetupStatus): TableSetupStatus {
+    return isTableSetupStatus(value) ? value : fallback;
+}
+
+function stateOrDefault(value: unknown, fallback: TableState): TableState {
+    return isTableState(value) ? value : fallback;
+}
+
+/** Reads a stored event of the TABLE stream back as table event; tolerates payloads of former schema versions. */
+export function toTableEvent(event: DomainEvent): TableHistoryEvent {
+    const payload = (event.payload ?? {}) as Record<string, unknown>;
+    const common = {...event, streamType: "TABLE" as const};
+    switch (event.eventType) {
+        case "TABLE_CREATED":
+            return {...common, eventType: "TABLE_CREATED", payload: payload as TableCreatedPayload};
+        case "TABLE_ACTIVATED":
+            return {...common, eventType: "TABLE_ACTIVATED", payload: {isActive: true}};
+        case "TABLE_DEACTIVATED":
+            return {...common, eventType: "TABLE_DEACTIVATED", payload: {isActive: false}};
+        case "TABLE_SETUP_STATUS_CHANGED":
+            return {
+                ...common, eventType: "TABLE_SETUP_STATUS_CHANGED", payload: {
+                    oldSetupStatus: setupStatusOrDefault(payload.oldSetupStatus, "UNKNOWN"),
+                    newSetupStatus: setupStatusOrDefault(payload.newSetupStatus, "UNKNOWN")
+                }
+            };
+        case "TABLE_STATE_CHANGED":
+            return {
+                ...common, eventType: "TABLE_STATE_CHANGED", payload: {
+                    oldState: stateOrDefault(payload.oldState, "STANDARD"),
+                    newState: stateOrDefault(payload.newState, "STANDARD")
+                }
+            };
+        case "TABLE_NAME_CHANGED":
+            return {
+                ...common, eventType: "TABLE_NAME_CHANGED", payload: {
+                    oldName: textOrDefault(payload.oldName, ""),
+                    newName: textOrDefault(payload.newName, "")
+                }
+            };
+        default:
+            throw new Error(`Unknown event type: ${event.eventType}`);
+    }
 }

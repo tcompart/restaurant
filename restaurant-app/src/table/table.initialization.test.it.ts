@@ -1,14 +1,14 @@
 import {TableDto} from "./table";
 import TableInitializationService from "./table.initialization.service";
 import {createPrismaClient} from "../prisma/client";
-import {DatabaseEventRepository} from "./history/event.repository";
+import {DatabaseEventStore} from "../eventstore/event.store";
 import {TableViewService} from "./history/table.view.service";
 import {deleteAllTables, saveTable} from "./table.test.fixture";
 
 // This suite is destructive and therefore relies on the isolated integration-test database.
 describe("database table inventory initialization", () => {
     const prisma = createPrismaClient(process.env.TABLE_INITIALIZATION_TEST_DATABASE_URL);
-    const eventStore = new DatabaseEventRepository(prisma);
+    const eventStore = new DatabaseEventStore(prisma);
     const view = new TableViewService(eventStore);
     const service = new TableInitializationService(eventStore);
 
@@ -30,7 +30,7 @@ describe("database table inventory initialization", () => {
         const tables = [new TableDto({minCapacity: 1, maxCapacity: 4, name: "A"}), new TableDto({minCapacity: 2, maxCapacity: 8, name: "B"})];
         await service.initializeTables(tables);
         expect(await prisma.table.count()).toBe(2);
-        expect(await prisma.tableHistory.count({where: {eventType: "TABLE_CREATED"}})).toBe(2);
+        expect(await prisma.event.count({where: {streamType: "TABLE", eventType: "TABLE_CREATED"}})).toBe(2);
         const ids = await tableIds();
 
         await service.initializeTables(tables);
@@ -65,6 +65,6 @@ describe("database table inventory initialization", () => {
             duplicate
         ])).rejects.toThrow(`Table ${duplicate.id} already exists`);
         expect(await prisma.table.count()).toBe(0);
-        expect(await prisma.tableHistory.count()).toBe(0);
+        expect(await prisma.event.count({where: {streamType: "TABLE"}})).toBe(0);
     });
 });

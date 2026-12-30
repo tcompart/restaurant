@@ -9,7 +9,7 @@ import {
     TableHistoryEvent,
     toTableState
 } from "./history/event";
-import {EventStore} from "./history/event.repository";
+import {EventStore} from "../eventstore/event.store";
 import {ReservationRepository} from "../reservation/reservation.repository";
 import {TableChangeBlockedError} from "../error/errorHandling";
 import {TableView} from "./history/table.view.service";

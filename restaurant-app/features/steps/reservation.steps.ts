@@ -8,7 +8,7 @@ import {BadRequest, ReservationStatusChangeError, TooManyReservationError} from 
 import {TimeOfDay} from "../../src/time/timeOfDay";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";
 import {PrismaClient} from "@prisma/client";
-import {DatabaseEventRepository, InMemoryEventStore} from "../../src/table/history/event.repository";
+import {DatabaseEventStore, InMemoryEventStore} from "../../src/eventstore/event.store";
 import {TableViewService} from "../../src/table/history/table.view.service";
 import {deleteAllTables, saveTable, storeTables} from "../../src/table/table.test.fixture";
 import {seedTestUser, someUserId} from "../../src/auth/auth.test.fixture";
@@ -32,7 +32,7 @@ interface ReservationScenario {
     statusError?: Error;
     db?: {
         repository: DatabaseReservationRepository;
-        tableEvents: DatabaseEventRepository;
+        tableEvents: DatabaseEventStore;
         controller: ReservationController;
         prisma: PrismaClient;
         acceptedReservationIds: string[];
@@ -221,7 +221,7 @@ Then("the calendar does not contain the time {int}:{int}", function (this: World
 Given("an empty reservation database", async function (this: World) {
     const prisma = createPrismaClient();
     const repository = new DatabaseReservationRepository(prisma);
-    const tableEvents = new DatabaseEventRepository(prisma);
+    const tableEvents = new DatabaseEventStore(prisma);
     const controller = new ReservationController(repository, new TableViewService(tableEvents));
 
     await repository.deleteAll();

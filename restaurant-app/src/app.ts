@@ -34,7 +34,7 @@ import {
   getAdminSetupStore,
   getAuthRepository,
   getConfiguration,
-  getTableEventStore
+  getEventStore
 } from "./bootstrap/service-injection";
 import {getPort, isProduction} from "./bootstrap/environment";
 import {frontendCors} from "./http/frontend-cors";
@@ -96,7 +96,7 @@ app.get('/tables/tasks', authenticate(), requireRole('STAFF', 'ADMIN'), getReser
 app.patch('/tables/tasks/:taskId/complete', authenticate(), requireRole('STAFF', 'ADMIN'), completeReservationTaskRoute());
 
 export async function startServer(
-  tableEvents = getTableEventStore(),
+  tableEvents = getEventStore(),
   authRepository = getAuthRepository(),
   adminSetup = getAdminSetupStore()
 ) {

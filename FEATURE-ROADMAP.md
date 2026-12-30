@@ -60,6 +60,8 @@ Jede Änderung an einem Tisch wird als Ereignis mit Begründung festgehalten. Da
 - Bestehende Tische wurden samt vorhandener Historie übernommen; jeder Tisch hat einen nachvollziehbaren Anfangszustand.
 - Gleichzeitige Änderungen am selben Tisch werden erkannt und mit einem Konflikt (`409`) abgelehnt; die Historie bleibt dadurch widerspruchsfrei. Die Änderung muss erneut versucht werden. Der Versionsstand bleibt intern und wird nicht nach außen gegeben.
 - Der Wechsel zwischen Standard- und Gemeinschaftstisch ist über die API möglich. Wie bei der Deaktivierung wird er in beide Richtungen abgelehnt (`409`), solange künftige Reservierungen für den Tisch bestehen.
+- Die Tisch-Historie liegt in einem zentralen Event Store (Tabelle `Event`), in dem jede Konsistenzgrenze einen eigenen, versionierten Stream hat (Stream-Typ und ID); heute ist das jeder Tisch, künftig der Raumplan je Restaurant. Den Zustand bildet je Stream-Typ eine Projektion mit genau einem Handler pro Ereignis. Der Raumplan mit Zonen, Tischen und Layouts kommt so als eigener Stream-Typ hinzu (siehe Konsistenzgrenzen in 1.3).
+- Jedes Event erhält eine globale, lückenlose Position (Zählerzeile `EventPosition`, vergeben in Commit-Reihenfolge). Projektionen über viele Events oder mehrere Stream-Typen (z. B. später eine Übersicht aus Raumplan und Belegung) setzen auf einem gespeicherten Snapshot (Tabelle `Snapshot`, je Projektion und Projektionsversion) auf und lesen nur die Events nach dessen Position nach. Events werden nie geändert: Neue Formate entstehen über neue Event-Typen oder Upcasting beim Lesen, geänderte Projektionen über eine neue Projektionsversion.
 
 **Später:**
 
@@ -110,7 +112,7 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 - **Reservierungen:** Tischzuordnungen dauerhaft speichern und die Belegung für Zeiträume nachvollziehbar machen. Für bestehende Reservierungen ohne feste Zuordnung ist ein Übergangskonzept erforderlich.
 - **Buchbarkeit und Aufbau:** Buchbarkeit und physischer Aufbauzustand getrennt verwalten. Die Service-Übersicht zeigt die Zustände und anstehende Aufgaben wie Aufstellen oder Wegräumen; das Personal kann Aufgaben als erledigt markieren.
 - **Deaktivierung:** Vor einer Änderung betroffene zukünftige Reservierungen und mögliche Ersatztische anzeigen. Umplanung oder Absage erfolgt bewusst; automatische Absagen sind zunächst nicht vorgesehen. Inaktive Tische bleiben für historische Zuordnungen erhalten.
-- **Konsistenz:** Buchung, Tischzuweisung und Bestandsänderungen müssen gegen parallele Änderungen und Doppelbelegung transaktional abgesichert werden.
+- **Konsistenz:** Buchung und Tischzuweisung sind gegen Doppelbelegung transaktional abgesichert (Sperre auf der Table-Zeile). Das Deaktivieren eines Tisches und der Wechsel zwischen Standard- und Gemeinschaftstisch werden weiterhin mit 409 abgelehnt, solange laufende oder künftige Reservierungen bestehen. Das gilt auch mit dem Raumplan. Die Lücke bei einer gleichzeitigen Buchung wird geschlossen, indem diese Tischänderungen dieselbe Sperre nehmen und die Buchung unter der Sperre den Tischzustand erneut prüft.
 - **Später:** Zeitlich geplante Bestandsänderungen und gegebenenfalls aktive Benachrichtigungen für das Service-Team.
 
 ### 1.3 Kern-Features
@@ -135,11 +137,22 @@ Derzeit wird der Tischbestand beim Start aus einer Konfigurationsdatei geladen. 
 #### Fachliche Regeln für Raumplan und Tischkombinationen
 
 - **Physische Eigenschaften sind unveränderlich:** Form, Kapazitäten, Breite, Tiefe und Höhe eines Tisches werden beim Anlegen festgelegt. Bestehende Tische erhalten für die neuen Maße Standardwerte je Form.
-- **Position ist veränderlich:** Tische werden verschoben und gedreht. Zone, Position und Drehung werden als Ereignis in der Tisch-Historie festgehalten. Positionen werden in Zentimetern im Raum gespeichert, nicht in Pixeln.
-- **Zonen** (z. B. Innenraum, Terrasse) sind eigene Objekte mit eigener Historie, zunächst als Rechtecke.
+- **Position ist veränderlich:** Tische werden verschoben und gedreht. Zone, Position und Drehung werden je Layout als Ereignis im Raumplan-Stream festgehalten (siehe Konsistenzgrenzen). Positionen werden in Zentimetern im Raum gespeichert, nicht in Pixeln.
+- **Zonen** (z. B. Bar, Terrasse, Hauptsaal) sind wie Tische physischer Bestand des Raumplans und werden zunächst als Rechtecke modelliert. Layouts ordnen Tische in Zonen an, verändern die Zonen aber nicht.
 - **Kombinierbarkeit:** Nur eckige Tische sind kombinierbar, runde nicht. Kombinierte Tische müssen die gleiche Höhe haben. Der Editor schlägt benachbarte Tische als Kombination vor; kombinierbar sind nur die vom Betreiber bestätigten Kombinationen.
 - **Kapazität einer Kombination:** Sie ist nicht die Summe der Einzelkapazitäten, weil an den zusammengeschobenen Kanten Stühle wegfallen. Jede Kombination hat deshalb eine eigene Kapazität; der Editor schlägt einen Wert vor, der Betreiber bestätigt ihn.
 - **Bis dahin:** Die Allokation kombiniert derzeit beliebige freie Tische und rechnet mit der Summe ihrer Kapazitäten. Beides wird mit dem Raumplan durch die bestätigten Kombinationen ersetzt.
+
+#### Konsistenzgrenzen im Event Store (Architektur-Entscheidung)
+
+Ein Stream schützt nur seine eigenen Regeln: Die erwartete Version erkennt gleichzeitige Änderungen am selben Stream, nicht über Streams hinweg. Die globale Position ordnet Events nur, sie prüft keine Regeln. Wären Tische, Zonen und Layouts eigene Streams, könnte etwa eine Zone verkleinert werden, während gleichzeitig ein Tisch hineingeschoben wird; beides ginge durch und der Tisch stünde außerhalb der Zone. Ebenso liefen Kopien derselben Zone in verschiedenen Layouts auseinander. Deshalb gibt es zwei Konsistenzgrenzen:
+
+- **Raumplan:** Ein Stream je Restaurant enthält den physischen Bestand und alle Layouts. Zonen (z. B. Bar, Terrasse, Hauptsaal) und Tische (Name, Form, Maße, Kapazität, Gemeinschaftsnutzung, aktiv, Aufbaustatus) existieren real und unabhängig davon, wie gerade umgeräumt ist. Ein Layout ist eine Anordnung dieses Bestands (welcher Tisch steht wo in welcher Zone); wann welches Layout gilt (z. B. Datum oder Wochenende), wird ebenfalls als Ereignis festgehalten. Weil alles in einem Stream liegt, sind Regeln wie „Tisch liegt in seiner Zone“, „Tische überlappen nicht“ und „eine verkleinerte Zone passt weiterhin in allen Layouts“ hart abgesichert; konkurrierende Änderungen scheitern mit einem Konflikt und werden mit aktuellem Stand wiederholt. Raumpläne werden selten und von wenigen Personen geändert, daher sind Konflikte kaum zu erwarten. Der bisherige `TABLE`-Stream geht im Raumplan-Stream auf. Folgen davon:
+  - Jede Tischänderung, auch jedes Aufstellen oder Wegräumen, erhöht die Version des Raumplans. Das ist selten, kann aber einen gleichzeitig laufenden Layout-Edit mit `409` abbrechen; er wird dann mit aktuellem Stand wiederholt.
+  - Die `Table`-Zeile, auf der die Buchungssperre (`FOR UPDATE`) und die Fremdschlüssel der Reservierungen sitzen, entsteht heute nur beim Eröffnen eines `TABLE`-Streams. Künftig muss das Anlegen eines Tisches im Raumplan-Stream sie weiter anlegen.
+  - Die bisherige Tisch-Historie wird per Migration in den Raumplan-Stream übernommen; Tisch-IDs bleiben erhalten.
+- **Reservierung:** Reservierungsanfragen und Zuweisungen auf Tische. Eine Reservierung kennt nur die Tisch-ID; verfügbare Tische liest sie aus dem zu ihrem Zeitpunkt gültigen Layout der Raumplan-Projektion. Die harte Regel „keine Doppelbuchung“ braucht eine eigene Grenze, z. B. ein Belegungs-Stream je Tisch und Tag oder weiterhin die heutige Zeilensperre (`FOR UPDATE`) auf der `Table`-Zeile, die gleichzeitige Buchungen derselben Tische nacheinander prüft. Ein Stream je Reservierung allein schützt sie nicht. Reservierungen liegen derzeit noch relational, nicht im Event Store.
+- **Übergänge zwischen beiden Grenzen sind weich:** Wird ein reservierter Tisch verschoben oder gilt ein anderes Layout, bleibt die Reservierung gültig (gleiche Tisch-ID). Wird er deaktiviert oder fehlt er im gültigen Layout, erkennt eine Projektion den Konflikt und meldet ihn zur Auflösung, statt die Änderung zu sperren. Die heutige Prüfung auf betroffene Reservierungen beim Ändern eines Tisches liest erst und schreibt dann; sie kann ein gleichzeitiges Reservieren nicht verhindern und entfällt mit dem Raumplan bewusst (siehe Zielkonzept in 1.2, Konsistenz).
 
 #### Frontend
 
@@ -294,11 +307,11 @@ Dieser Abschnitt gilt phasenübergreifend: Jedes Feature muss im produktiven Bet
 - Die App läuft vorerst privat ohne öffentliche IP und ist nur über das private Netz (Flycast) erreichbar.
 - Es läuft genau eine Instanz; gleichzeitige Anfragen sind pro Instanz begrenzt, damit die Datenbank nicht überlastet wird.
 - Die Migrationen werden beim Start des Containers angewendet.
+- **Backups:** Ein GitHub-Workflow ist für regelmäßige Datenbank-Dumps sowie vor Migration und Deployment eingerichtet; ein monatlicher Wiederherstellungstest ist vorgesehen.
 
 ### Nächste Schritte
 
 - **Automatisches Deployment von `main`:** Nach erfolgreichen Tests baut die Pipeline das Image und rollt es aus. Das Image wird in einer Registry abgelegt, damit es auch für andere Plattformen bereitsteht.
-- **Backups:** Zusätzlich zu den Snapshots der Plattform regelmäßige Datenbank-Dumps an einem anderen Ort; die Wiederherstellung wird erprobt. Die Tisch-Historie ist die einzige Quelle für den Tischzustand und darf nicht verloren gehen.
 - **Migrationen als eigener Deploy-Schritt:** Schlägt eine Migration fehl, wird nicht ausgerollt und die bisherige Version läuft weiter. Zugleich verkürzt sich der Start von rund 20 auf wenige Sekunden.
 - **Kosten senken:** Auch die Datenbank fährt bei Leerlauf herunter.
 

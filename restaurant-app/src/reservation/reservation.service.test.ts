@@ -1,6 +1,6 @@
 import {someUserId} from "../auth/auth.test.fixture";
 import ReservationService from "./reservation.service";
-import {InMemoryEventStore} from "../table/history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {TableViewService} from "../table/history/table.view.service";
 import {storeTables} from "../table/table.test.fixture";
 import {TableDto} from "../table/table";

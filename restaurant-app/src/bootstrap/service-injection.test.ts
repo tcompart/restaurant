@@ -1,6 +1,6 @@
 import {someUserId} from "../auth/auth.test.fixture";
 import {DatabaseUserRepository, InMemoryAuthenticationRepository} from "../auth/auth.repository";
-import {closeDatabaseConnections, getAuthPrismaClient, getAuthRepository, getReservationRepository, getTableEventStore} from "./service-injection";
+import {closeDatabaseConnections, getAuthPrismaClient, getAuthRepository, getReservationRepository, getEventStore} from "./service-injection";
 import {Reservation, ReservationImpl} from "../reservation/reservation";
 import {DatabaseReservationRepository, InMemoryReservationRepository} from "../reservation/reservation.repository";
 
@@ -90,11 +90,11 @@ describe('service-injection', () => {
     await withEnv({NODE_ENV: 'PROD', RESERVATION_DATABASE_URL: 'postgresql://user:secret@db.example:5432/restaurant'}, async () => {
       try {
         expect(getReservationRepository()).toBe(getReservationRepository());
-        expect(getTableEventStore()).toBe(getTableEventStore());
+        expect(getEventStore()).toBe(getEventStore());
       } finally {
         await closeDatabaseConnections();
       }
-      expect(getTableEventStore()).toBeDefined();
+      expect(getEventStore()).toBeDefined();
       await closeDatabaseConnections();
     });
   });

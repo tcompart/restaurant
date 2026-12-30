@@ -1,17 +1,17 @@
-import {createPrismaClient} from "../../prisma/client";
+import {createPrismaClient} from "../prisma/client";
 import {
     createTableActivatedEvent, createTableCreatedEvent,
     createTableSetupStatusChangedEvent
-} from "./event";
-import {DatabaseEventRepository} from "./event.repository";
+} from "../table/history/event";
+import {DatabaseEventStore} from "./event.store";
 import {randomUUID} from "node:crypto";
-import {TableConcurrencyError} from "../../error/errorHandling";
+import {ConcurrencyError} from "../error/errorHandling";
 
 const prisma = createPrismaClient();
-const repository = new DatabaseEventRepository(prisma);
+const store = new DatabaseEventStore(prisma);
 
 async function createTableForHistory(nameSuffix: string): Promise<string> {
-    const event = await repository.appendEvent(createTableCreatedEvent(
+    const [event] = await store.append([createTableCreatedEvent(
         `table-${nameSuffix}-${randomUUID()}`,
          "system",
          new Date(),
@@ -24,19 +24,19 @@ async function createTableForHistory(nameSuffix: string): Promise<string> {
             isActive: true,
             setupStatus: "UNKNOWN"
         }, nameSuffix)
-    );
-    return event.tableId;
+    ]);
+    return event.streamId;
 }
 
-describe("DatabaseEventRepository", () => {
+describe("DatabaseEventStore", () => {
     const createdTableIds: string[] = [];
 
     afterEach(async () => {
         if (createdTableIds.length === 0) {
             return;
         }
-        await prisma.tableHistory.deleteMany({
-            where: {tableId: {in: createdTableIds}}
+        await prisma.event.deleteMany({
+            where: {streamType: "TABLE", streamId: {in: createdTableIds}}
         });
         await prisma.table.deleteMany({
             where: {id: {in: createdTableIds}}
@@ -52,14 +52,14 @@ describe("DatabaseEventRepository", () => {
         const tableId = await createTableForHistory("ordered");
         createdTableIds.push(tableId);
 
-        const first = await repository.appendEvent(
+        const [first] = await store.append([
             createTableActivatedEvent(
                 tableId,
                 "system",
                 new Date("2030-01-15T10:00:00.000Z")
             )
-        );
-        const second = await repository.appendEvent(
+        ]);
+        const [second] = await store.append([
             createTableSetupStatusChangedEvent(
                 tableId,
                 "system",
@@ -67,17 +67,17 @@ describe("DatabaseEventRepository", () => {
                 {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"},
                 "RESTORED"
             )
-        );
+        ]);
 
         expect(first.version).toBe(2);
         expect(second.version).toBe(3);
 
-        const events = await repository.getEventsById(tableId);
+        const events = await store.readStream("TABLE", tableId);
 
         expect(events).toHaveLength(3);
         expect(events[0]).toMatchObject({
            eventType: "TABLE_CREATED",
-           tableId,
+           streamId: tableId,
            version: 1,
            payload: expect.objectContaining({
                name: expect.stringContaining("ordered"),
@@ -91,13 +91,13 @@ describe("DatabaseEventRepository", () => {
         });
         expect(events[1]).toMatchObject({
             eventType: "TABLE_ACTIVATED",
-            tableId,
+            streamId: tableId,
             version: 2,
             payload: {isActive: true}
         });
         expect(events[2]).toMatchObject({
             eventType: "TABLE_SETUP_STATUS_CHANGED",
-            tableId,
+            streamId: tableId,
             version: 3,
             payload: {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"}
         });
@@ -111,20 +111,18 @@ describe("DatabaseEventRepository", () => {
         const at2 = new Date("2030-01-15T10:10:00.000Z");
         const at3 = new Date("2030-01-15T10:20:00.000Z");
 
-        await repository.appendEvent({
+        await store.append([{
             ...createTableActivatedEvent(tableId, "system", at1),
             version: 7
-        });
-        await repository.appendEvent(
+        }]);
+        await store.append([
             createTableSetupStatusChangedEvent(
                 tableId,
                 "system",
                 at2,
                 {oldSetupStatus: "UNKNOWN", newSetupStatus: "BROKEN"},
                 "BROKEN"
-            )
-        );
-        await repository.appendEvent(
+            ),
             createTableSetupStatusChangedEvent(
                 tableId,
                 "system",
@@ -132,9 +130,9 @@ describe("DatabaseEventRepository", () => {
                 {oldSetupStatus: "BROKEN", newSetupStatus: "SET_UP"},
                 "RESTORED"
             )
-        );
+        ]);
 
-        const filtered = await repository.getEventsById(tableId, at2, at3);
+        const filtered = await store.readStream("TABLE", tableId, at2, at3);
 
         expect(filtered).toHaveLength(2);
         expect(filtered.map(event => event.version)).toEqual([8, 9]);
@@ -149,14 +147,27 @@ describe("DatabaseEventRepository", () => {
         createdTableIds.push(tableId);
 
         const results = await Promise.allSettled([
-            repository.append([createTableActivatedEvent(tableId, "first", new Date())], 1),
-            repository.append([createTableActivatedEvent(tableId, "second", new Date())], 1)
+            store.append([createTableActivatedEvent(tableId, "first", new Date())], 1),
+            store.append([createTableActivatedEvent(tableId, "second", new Date())], 1)
         ]);
 
         expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
         expect(results.find(result => result.status === "rejected")).toMatchObject({
-            reason: expect.any(TableConcurrencyError)
+            reason: expect.any(ConcurrencyError)
         });
-        await expect(repository.getEventsById(tableId)).resolves.toHaveLength(2);
+        await expect(store.readStream("TABLE", tableId)).resolves.toHaveLength(2);
+    });
+
+    test("gives concurrent appends to different streams distinct, consecutive positions", async () => {
+        const tableIds = await Promise.all(["p1", "p2", "p3"].map(createTableForHistory));
+        createdTableIds.push(...tableIds);
+
+        const appended = await Promise.all(tableIds.map(tableId =>
+            store.append([createTableActivatedEvent(tableId, "system", new Date())])));
+
+        const positions = appended.flat().map(event => event.position ?? 0).sort((left, right) => left - right);
+        expect(positions).toEqual([positions[0], positions[0] + 1, positions[0] + 2]);
+        const readBack = (await store.readAll(["TABLE"], positions[0] - 1)).filter(event => tableIds.includes(event.streamId));
+        expect(readBack.map(event => event.position)).toEqual(positions);
     });
 });

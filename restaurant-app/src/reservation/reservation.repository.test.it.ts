@@ -17,7 +17,7 @@ describe("DatabaseReservationRepository integration", () => {
         await prisma.reservationTask.deleteMany();
         await prisma.reservationTable.deleteMany();
         await prisma.reservation.deleteMany();
-        await prisma.tableHistory.deleteMany();
+        await prisma.event.deleteMany({where: {streamType: "TABLE"}});
         await prisma.table.deleteMany();
         await seedTestUser(someUserId);
     });

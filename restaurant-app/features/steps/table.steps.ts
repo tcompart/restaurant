@@ -3,7 +3,7 @@ import {Given, setWorldConstructor, Then, When, World} from "@cucumber/cucumber"
 import {strict as assert} from "node:assert";
 import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
-import {InMemoryEventStore} from "../../src/table/history/event.repository";
+import {InMemoryEventStore} from "../../src/eventstore/event.store";
 import {TableViewService} from "../../src/table/history/table.view.service";
 import TableService from "../../src/table/table.service";
 import Table, {TableDto, TableSetupStatus} from "../../src/table/table";

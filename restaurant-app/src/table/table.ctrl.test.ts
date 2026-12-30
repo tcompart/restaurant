@@ -3,7 +3,7 @@ import {TableController} from "./table.ctrl";
 import {TableSetupStatus} from "./table";
 import {InMemoryReservationRepository} from "../reservation/reservation.repository";
 import {ReservationDTO} from "../reservation/reservation";
-import {InMemoryEventStore} from "./history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
 
@@ -54,7 +54,7 @@ describe("TableController", () => {
         test("propagates event store read errors", async () => {
             const eventStore = new InMemoryEventStore();
             const failure = new Error("Database unavailable");
-            jest.spyOn(eventStore, "getEvents").mockRejectedValue(failure);
+            jest.spyOn(eventStore, "readStreams").mockRejectedValue(failure);
 
             await expect(new TableController(eventStore).getAllTables()).rejects.toBe(failure);
         });

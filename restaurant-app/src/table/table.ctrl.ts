@@ -1,7 +1,7 @@
 import Table from "./table";
 import TableService from "./table.service";
 import {InMemoryReservationRepository, ReservationRepository} from "../reservation/reservation.repository";
-import {EventStore, InMemoryEventStore} from "./history/event.repository";
+import {EventStore, InMemoryEventStore} from "../eventstore/event.store";
 import {TableViewService} from "./history/table.view.service";
 import {Duration} from "dayjs/plugin/duration";
 import {DEFAULT_SEATING_DURATION} from "../configuration/configuration";

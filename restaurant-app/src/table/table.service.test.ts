@@ -7,11 +7,11 @@ import dayjs from "dayjs";
 import duration from "dayjs/plugin/duration";
 
 dayjs.extend(duration);
-import {InMemoryEventStore} from "./history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
 import {createTableNameChangedEvent} from "./history/event";
-import {TableChangeBlockedError, TableConcurrencyError} from "../error/errorHandling";
+import {TableChangeBlockedError, ConcurrencyError} from "../error/errorHandling";
 
 describe("TableService", () => {
     let eventStore: InMemoryEventStore;
@@ -46,9 +46,10 @@ describe("TableService", () => {
             const created = await service.createTable(input);
 
             expect(created).toMatchObject({id: input.id, name: "Fenster", minCapacity: 2, maxCapacity: 4});
-            expect(await eventStore.getEventsById(input.id)).toEqual([expect.objectContaining({
+            expect(await eventStore.readStream("TABLE", input.id)).toEqual([expect.objectContaining({
                 eventType: "TABLE_CREATED",
-                tableId: input.id,
+                streamType: "TABLE",
+                streamId: input.id,
                 version: 1,
                 payload: {
                     name: "Fenster",
@@ -73,7 +74,7 @@ describe("TableService", () => {
             ["maximum below minimum", new TableDto({minCapacity: 4, maxCapacity: 2, name: "Tisch"}), "Table max capacity cannot be less than min capacity"]
         ])("rejects %s without writing", async (_description, table, message) => {
             await expect(service.createTable(table)).rejects.toThrow(message);
-            await expect(eventStore.getEvents()).resolves.toEqual([]);
+            await expect(eventStore.readStreams("TABLE")).resolves.toEqual([]);
         });
 
         test("creates several tables atomically", async () => {
@@ -103,7 +104,7 @@ describe("TableService", () => {
     describe("getAllTables", () => {
         test("propagates errors when loading tables", async () => {
             const failure = new Error("Database unavailable");
-            jest.spyOn(eventStore, "getEvents").mockRejectedValue(failure);
+            jest.spyOn(eventStore, "readStreams").mockRejectedValue(failure);
 
             await expect(service.getAllTables()).rejects.toBe(failure);
         });
@@ -119,7 +120,7 @@ describe("TableService", () => {
             });
 
             await expect(service.updateTable(table.id, {name: "Tisch 7", isActive: true, reason: "test"}))
-                .rejects.toThrow(TableConcurrencyError);
+                .rejects.toThrow(ConcurrencyError);
             await expect(service.getTableById(table.id)).resolves.toMatchObject({name: "Bar"});
         });
 
@@ -175,7 +176,7 @@ describe("TableService", () => {
             const table = await storeTable(eventStore);
 
             await expect(service.updateTable(table.id, {name: table.name, isActive: true, reason: "test"})).resolves.toEqual([]);
-            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
+            expect(await eventStore.readStream("TABLE", table.id)).toHaveLength(1);
         });
 
         test("rejects table update with unknown setup status", async () => {
@@ -188,7 +189,7 @@ describe("TableService", () => {
                 reason: "test"
             })).rejects.toThrow("Unsupported table setup status: INVALID_STATUS");
 
-            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
+            expect(await eventStore.readStream("TABLE", table.id)).toHaveLength(1);
         });
 
         test.each([
@@ -204,7 +205,7 @@ describe("TableService", () => {
                 reason
             })).rejects.toThrow("Reason is required");
 
-            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
+            expect(await eventStore.readStream("TABLE", table.id)).toHaveLength(1);
         });
 
         test("rejects update of an unknown table", async () => {
@@ -265,11 +266,11 @@ describe("TableService", () => {
                 reason: "test"
             });
 
-            expect(await eventStore.getEventsById(table.id)).toEqual([
+            expect(await eventStore.readStream("TABLE", table.id)).toEqual([
                 expect.objectContaining({eventType: "TABLE_CREATED"}),
                 expect.objectContaining({
                     eventType: "TABLE_DEACTIVATED",
-                    tableId: table.id,
+                    streamId: table.id,
                     createdBy: "system",
                     payload: {isActive: false},
                     reason: "test",
@@ -299,7 +300,7 @@ describe("TableService", () => {
             await expect(service.updateTable(table.id, {name: "Balkon", isActive: false, reason: "test"}))
                 .rejects.toThrow("because it has 1 affected reservations");
 
-            expect(await eventStore.getEventsById(table.id)).toHaveLength(1);
+            expect(await eventStore.readStream("TABLE", table.id)).toHaveLength(1);
             await expect(service.getTableById(table.id)).resolves.toMatchObject({name: "Fenster", isActive: true});
         });
 
@@ -316,14 +317,14 @@ describe("TableService", () => {
             expect(events).toEqual([
                 expect.objectContaining({
                     eventType: "TABLE_ACTIVATED",
-                    tableId: table.id,
+                    streamId: table.id,
                     createdBy: "system",
                     payload: {isActive: true},
                     reason: "restored"
                 }),
                 expect.objectContaining({
                     eventType: "TABLE_SETUP_STATUS_CHANGED",
-                    tableId: table.id,
+                    streamId: table.id,
                     createdBy: "system",
                     payload: {oldSetupStatus: "UNKNOWN", newSetupStatus: "SET_UP"},
                     reason: "restored"

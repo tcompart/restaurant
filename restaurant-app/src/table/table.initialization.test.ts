@@ -1,6 +1,6 @@
 import {TableDto} from "./table";
 import TableInitializationService from "./table.initialization.service";
-import {InMemoryEventStore} from "./history/event.repository";
+import {InMemoryEventStore} from "../eventstore/event.store";
 import {TableViewService} from "./history/table.view.service";
 import {storeTable} from "./table.test.fixture";
 
@@ -21,7 +21,7 @@ describe("table inventory initialization", () => {
             {name: "Fenster", minCapacity: 2, maxCapacity: 4, isCommunityTable: false, setupStatus: "SET_UP"},
             {name: "Rund", minCapacity: 1, maxCapacity: 8, isCommunityTable: true, isActive: false, setupStatus: "STORED"}
         ]);
-        expect(await eventStore.getEvents()).toEqual([
+        expect(await eventStore.readStreams("TABLE")).toEqual([
             expect.objectContaining({eventType: "TABLE_CREATED", createdBy: "initialization"}),
             expect.objectContaining({eventType: "TABLE_CREATED", createdBy: "initialization"})
         ]);
@@ -46,7 +46,7 @@ describe("table inventory initialization", () => {
         const eventStore = new InMemoryEventStore();
         const service = new TableInitializationService(eventStore);
         const failure = new Error("Database unavailable");
-        jest.spyOn(eventStore, "getEvents").mockRejectedValueOnce(failure);
+        jest.spyOn(eventStore, "readStreams").mockRejectedValueOnce(failure);
         await expect(service.initializeTables([new TableDto({})])).rejects.toBe(failure);
         jest.spyOn(eventStore, "append").mockRejectedValueOnce(failure);
         await expect(service.initializeTables([new TableDto({})])).rejects.toBe(failure);
