@@ -1,5 +1,5 @@
 import {Link, ResponseBody} from "./http/response";
-import "dotenv/config";
+import "./configuration/local.env";
 import {
   changeReservationStatusRoute,
   createAvailabilityRoute,
