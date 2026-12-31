@@ -4,6 +4,8 @@
     "lib": ["es2022"],
     "moduleResolution": "node",
     "module": "commonjs",
+    "ignoreDeprecations": "6.0",
+    "types": ["node", "jest"],
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "strict": true,
