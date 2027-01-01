@@ -33,6 +33,7 @@ function isManagedUser(value: unknown): value is ManagedUser {
 async function request(path: string, init: RequestInit): Promise<unknown> {
   const response = await fetch(`${apiBase}${path}`, {...init, cache: "no-store"});
   if (!response.ok) throw new AuthRequestError(response.status);
+  if (response.status === 204) return undefined;
   return response.json();
 }
 
@@ -68,6 +69,22 @@ export async function login(email: string, password: string): Promise<AuthResult
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify({email, password})
   }));
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  await request("/auth/password-reset", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({email})
+  });
+}
+
+export async function resetPassword(resetToken: string, password: string): Promise<void> {
+  await request("/auth/password-reset/confirm", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({resetToken, password})
+  });
 }
 
 export async function verifySession(token: string): Promise<AuthUser> {

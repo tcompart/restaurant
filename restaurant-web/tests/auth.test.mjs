@@ -9,6 +9,8 @@ import {
   promoteInitialAdmin,
   register,
   registerInitialAdmin,
+  requestPasswordReset,
+  resetPassword,
   updateUserRoles,
   verifySession
 } from "../lib/auth.ts";
@@ -48,6 +50,29 @@ test("logs in and verifies a session through the bearer endpoint", async () => {
   assert.deepEqual(JSON.parse(calls[0].options.body), {email: "alex@example.com", password: "test-password"});
   assert.equal(calls[1].options.headers.Authorization, "Bearer session-token");
   assert.equal(calls[1].options.method, "GET");
+});
+
+test("requests a password reset and sets the new password using the backend contract", async () => {
+  const calls = [];
+  globalThis.fetch = async (url, options) => {
+    calls.push({url, options});
+    return calls.length === 1
+      ? Response.json({message: "accepted"}, {status: 202})
+      : new Response(null, {status: 204});
+  };
+  assert.equal(await requestPasswordReset("alex@example.com"), undefined);
+  assert.equal(await resetPassword("reset-code", "new-password"), undefined);
+  assert.match(calls[0].url, /\/auth\/password-reset$/);
+  assert.equal(calls[0].options.method, "POST");
+  assert.deepEqual(JSON.parse(calls[0].options.body), {email: "alex@example.com"});
+  assert.match(calls[1].url, /\/auth\/password-reset\/confirm$/);
+  assert.deepEqual(JSON.parse(calls[1].options.body), {resetToken: "reset-code", password: "new-password"});
+});
+
+test("rejects an invalid reset code with the API status", async () => {
+  globalThis.fetch = async () => Response.json({message: "invalid"}, {status: 401});
+  await assert.rejects(() => resetPassword("used-code", "new-password"),
+    error => error instanceof AuthRequestError && error.status === 401);
 });
 
 test("surfaces API errors and invalid responses", async () => {

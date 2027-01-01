@@ -14,6 +14,7 @@ export default function LoginPage() {
       <h1>Anmeldung</h1>
       <p>Melde dich mit deiner E-Mail-Adresse und deinem Passwort an.</p>
       <LoginForm />
+      <p><Link href="/passwort-vergessen/">Passwort vergessen?</Link></p>
       <p><Link href="/registrierung/">Zur Registrierung</Link></p>
       <Link href="/">Zurück zum Raumplan</Link>
     </main>

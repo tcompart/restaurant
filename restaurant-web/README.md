@@ -7,7 +7,11 @@ Backend sendet einen Bestätigungslink und einen kopierbaren Code standardmäßi
 an das lokale Mailpit-Postfach. Auf `/verifizierung/` wird die Registrierung mit Code,
 Telefonnummer und Passwort abgeschlossen. Der Link übergibt den Code im
 URL-Fragment `#token=...`; nach dem Einlesen wird er aus der Adresszeile
-entfernt. Die Anmeldung erfolgt unter `/anmeldung/`.
+entfernt. Die Anmeldung erfolgt unter `/anmeldung/`. Wer das Passwort vergessen
+hat, fordert unter `/passwort-vergessen/` einen Link an, der eine Stunde gültig
+ist, und legt damit auf `/passwort-zuruecksetzen/` ein neues Passwort fest. Die
+Seite antwortet für unbekannte Adressen genauso, damit nicht erkennbar ist, ob
+ein Konto besteht.
 
 Der Anmeldungstoken wird im `sessionStorage` der Browser-Registerkarte
 gespeichert und beim Besuch der Startseite vom Backend geprüft. Er ist für
