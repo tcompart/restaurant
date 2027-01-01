@@ -21,10 +21,13 @@ export interface AuthenticationRepository {
     promoteToAdmin(userId: string): Promise<User | undefined>;
     listVerifiedUsers(): Promise<User[]>;
     updateUserRoles(userId: string, roles: UserRole[]): Promise<User | undefined>;
+    replacePasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+    resetPassword(tokenHash: string, now: Date, passwordHash: string): Promise<User | undefined>;
 }
 
 interface StoredVerificationToken {
     userId: string;
+    type: "EMAIL_VERIFY" | "PASSWORD_RESET";
     expiresAt: Date;
 }
 
@@ -55,7 +58,7 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
             is_phone_verified: false
         };
         this.users.set(createdUser.id, createdUser);
-        this.verificationTokens.set(tokenHash, {userId: createdUser.id, expiresAt});
+        this.verificationTokens.set(tokenHash, {userId: createdUser.id, type: "EMAIL_VERIFY", expiresAt});
         return createdUser;
     }
 
@@ -66,7 +69,7 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
 
     async hasValidEmailVerificationToken(tokenHash: string, now: Date): Promise<boolean> {
         const verification = this.verificationTokens.get(tokenHash);
-        return verification !== undefined && verification.expiresAt > now;
+        return verification?.type === "EMAIL_VERIFY" && verification.expiresAt > now;
     }
 
     async findByPhoneHashes(hashes: string[]): Promise<User | undefined> {
@@ -84,7 +87,7 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
         details: RegistrationDetails
     ): Promise<User | undefined> {
         const verification = this.verificationTokens.get(tokenHash);
-        if (!verification || verification.expiresAt <= now) {
+        if (verification?.type !== "EMAIL_VERIFY" || verification.expiresAt <= now) {
             return undefined;
         }
 
@@ -154,6 +157,34 @@ export class InMemoryAuthenticationRepository implements AuthenticationRepositor
         const updated: User = {...user, roles: uniqueRoles};
         this.users.set(updated.id, updated);
         return updated;
+    }
+
+    async replacePasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+        this.deletePasswordResetTokens(userId);
+        this.verificationTokens.set(tokenHash, {userId, type: "PASSWORD_RESET", expiresAt});
+    }
+
+    async resetPassword(tokenHash: string, now: Date, passwordHash: string): Promise<User | undefined> {
+        const reset = this.verificationTokens.get(tokenHash);
+        if (reset?.type !== "PASSWORD_RESET" || reset.expiresAt <= now) {
+            return undefined;
+        }
+        this.deletePasswordResetTokens(reset.userId);
+        const user = this.users.get(reset.userId);
+        if (!user?.is_verified) {
+            return undefined;
+        }
+        const updated: User = {...user, passwordHash};
+        this.users.set(updated.id, updated);
+        return updated;
+    }
+
+    private deletePasswordResetTokens(userId: string): void {
+        for (const [hash, token] of this.verificationTokens) {
+            if (token.userId === userId && token.type === "PASSWORD_RESET") {
+                this.verificationTokens.delete(hash);
+            }
+        }
     }
 }
 
@@ -313,6 +344,39 @@ export class DatabaseUserRepository implements AuthenticationRepository {
                 where: {id: user.id},
                 data: {roles: uniqueRoles}
             });
+        });
+    }
+
+    async replacePasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+        await this.prisma.$transaction([
+            this.prisma.verificationToken.deleteMany({where: {userId, type: "PASSWORD_RESET"}}),
+            this.prisma.verificationToken.create({
+                data: {token: tokenHash, userId, type: "PASSWORD_RESET", expiresAt}
+            })
+        ]);
+    }
+
+    async resetPassword(tokenHash: string, now: Date, passwordHash: string): Promise<User | undefined> {
+        return this.prisma.$transaction(async transaction => {
+            const reset = await transaction.verificationToken.findUnique({where: {token: tokenHash}});
+            if (reset?.type !== "PASSWORD_RESET") {
+                return undefined;
+            }
+            const consumed = await transaction.verificationToken.deleteMany({
+                where: {id: reset.id, type: "PASSWORD_RESET", expiresAt: {gt: now}}
+            });
+            if (consumed.count !== 1) {
+                return undefined;
+            }
+            await transaction.verificationToken.deleteMany({where: {userId: reset.userId, type: "PASSWORD_RESET"}});
+            const updated = await transaction.user.updateMany({
+                where: {id: reset.userId, is_verified: true},
+                data: {passwordHash}
+            });
+            if (updated.count !== 1) {
+                return undefined;
+            }
+            return (await transaction.user.findUnique({where: {id: reset.userId}})) ?? undefined;
         });
     }
 

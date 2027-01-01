@@ -12,11 +12,13 @@ import {changeTableStatusRoute, getTablesRoute} from "./table/table.routes";
 import {completeReservationTaskRoute, getReservationTasksRoute} from "./reservationTask/reservation.task.routes";
 import {
   completeRegistrationRoute,
+  confirmPasswordResetRoute,
   listUsersRoute,
   loginRoute,
   promoteInitialAdminRoute,
   registerInitialAdminRoute,
   registerRoute,
+  requestPasswordResetRoute,
   updateUserRolesRoute,
   verifyTokenRoute
 } from "./auth/auth.routes";
@@ -62,6 +64,8 @@ app.get('/', (_req: any, res: any) => {
       new Link("urn:completeRegistration", host + "/auth/verify"),
       new Link("urn:login", host + "/auth/login"),
       new Link("urn:verifyToken", host + "/auth/verify"),
+      new Link("urn:requestPasswordReset", host + "/auth/password-reset"),
+      new Link("urn:confirmPasswordReset", host + "/auth/password-reset/confirm"),
       new Link("urn:addReservation", host + "/reservations"),
       new Link("urn:reservations", host + "/reservations"),
       new Link("urn:reservationAvailability", host + "/reservations/availability"),
@@ -79,6 +83,8 @@ app.post('/auth/register', registerRoute());
 app.post('/auth/verify', completeRegistrationRoute());
 app.post('/auth/login', loginRoute());
 app.get('/auth/verify', verifyTokenRoute());
+app.post('/auth/password-reset', requestPasswordResetRoute());
+app.post('/auth/password-reset/confirm', confirmPasswordResetRoute());
 app.post('/auth/admin/setup/register', registerInitialAdminRoute());
 app.post('/auth/admin/setup/promote', promoteInitialAdminRoute());
 app.get('/admin/users', authenticate(), requireRole('ADMIN'), listUsersRoute());

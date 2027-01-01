@@ -75,7 +75,9 @@ http://localhost:8025. It captures messages locally and does not send them to
 real recipients. `npm run dev` selects it by default without SMTP credentials;
 the default verification page is `http://localhost:3000/verifizierung/`.
 Set `VERIFICATION_PAGE_URL` if the frontend uses a different address. Keep the
-backend running while using the link.
+backend running while using the link. Password reset emails link to
+`http://localhost:3000/passwort-zuruecksetzen/` by default; set
+`PASSWORD_RESET_PAGE_URL` to change it.
 
 With Mailpit running, the SMTP registration integration test can be run with
 `RUN_MAILPIT_INTEGRATION=true npm exec -- jest --runInBand --coverage=false src/auth/notifier/mailpit.test.it.ts`.
@@ -89,6 +91,7 @@ is tracked, so do **not** put credentials there:
 EMAIL_PROVIDER=mailersend
 MAILERSEND_API_TOKEN=<your-mailersend-api-token>
 VERIFICATION_PAGE_URL=http://localhost:3000/verifizierung/
+PASSWORD_RESET_PAGE_URL=http://localhost:3000/passwort-zuruecksetzen/
 ```
 
 MailerSend must authorize the sender domain and recipient; sandbox domains may
@@ -111,7 +114,9 @@ and production use the fixed sender address
 `noreply@test-51ndgwveow5lzqx8.mlsender.net`; `MAILERSEND_FROM_EMAIL`
 is ignored. The test domain is limited to 100 emails and two distinct
 recipients. Moving to a verified domain requires changing this address.
-`EMAIL_PROVIDER` and `VERIFICATION_PAGE_URL` apply only outside `PROD`. The
+Password reset emails link to `https://app.nicoco.de/passwort-zuruecksetzen/`
+and count against the same limit.
+`EMAIL_PROVIDER`, `VERIFICATION_PAGE_URL`, and `PASSWORD_RESET_PAGE_URL` apply only outside `PROD`. The
 backend permits browser requests from `https://app.nicoco.de` in `PROD`.
 
 **Rollout limitation:** If delivery fails, the message is lost, or the link
@@ -242,6 +247,21 @@ when the server restarts. Each server process has its own separate data.
     expired tokens return `401`.
   * This verifies the login JWT; it does not verify ownership of the email
     address or phone number. Logout and early token revocation are not implemented.
+* `POST /auth/password-reset`
+  * Requires `email`. If a verified account exists, a reset link with a
+    single-use token is sent by email; it expires after one hour. A new request
+    invalidates earlier links.
+  * Success: `202` with the same message whether or not an account exists, so
+    the response does not reveal registered addresses. Failed delivery is only
+    logged for the same reason. Returns `503` when delivery is not configured;
+    invalid input returns `400`.
+* `POST /auth/password-reset/confirm`
+  * Requires `resetToken` and `password` (1 to 128 characters) and replaces the
+    password.
+  * Success: `204`; the user then signs in with the new password. Invalid,
+    used, or expired tokens return `401`; invalid input returns `400`.
+  * Login JWTs issued before the reset stay valid until they expire (at most
+    one hour), since token revocation is not implemented.
 
 ### Reservation endpoints
 

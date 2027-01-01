@@ -39,6 +39,12 @@ export class VerificationDeliveryUnavailableError extends AuthError {
     }
 }
 
+export class PasswordResetUnavailableError extends AuthError {
+    constructor() {
+        super("Password reset is unavailable until email delivery is configured.", 503);
+    }
+}
+
 export class AdminSetupUnavailableError extends AuthError {
     constructor() {
         super("Admin setup is not available.", 403);

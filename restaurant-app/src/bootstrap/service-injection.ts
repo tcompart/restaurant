@@ -107,19 +107,27 @@ export function getAuthJwtSecret(): string {
 }
 
 export function getVerificationDelivery(): VerificationDelivery {
+    return emailDelivery("verifizierung", "VERIFICATION_PAGE_URL");
+}
+
+export function getPasswordResetDelivery(): VerificationDelivery {
+    return emailDelivery("passwort-zuruecksetzen", "PASSWORD_RESET_PAGE_URL");
+}
+
+function emailDelivery(page: string, pageUrlEnv: string): VerificationDelivery {
     const production = isProduction();
     const provider = production ? "mailersend" : process.env.EMAIL_PROVIDER?.trim() || "mailpit";
     const pageUrl = production
-        ? "https://app.nicoco.de/verifizierung/"
-        : process.env.VERIFICATION_PAGE_URL?.trim() || "http://localhost:3000/verifizierung/";
+        ? `https://app.nicoco.de/${page}/`
+        : process.env[pageUrlEnv]?.trim() || `http://localhost:3000/${page}/`;
 
-    const url = verificationPageUrl(pageUrl);
+    const url = validatedPageUrl(pageUrl, pageUrlEnv);
     if (provider === "mailpit") {
         return {notifier: createMailpitNotifier(), pageUrl: url.toString()};
     }
     if (provider === "mailersend") {
         const apiToken = process.env.MAILERSEND_API_TOKEN?.trim();
-        if (!apiToken || (!production && !process.env.VERIFICATION_PAGE_URL?.trim())) {
+        if (!apiToken || (!production && !process.env[pageUrlEnv]?.trim())) {
             throw new VerificationDeliveryUnavailableError();
         }
         return {
@@ -135,10 +143,6 @@ export function getAdminSetupPageUrl(): string {
         ? "https://app.nicoco.de/admin-setup/"
         : process.env.ADMIN_SETUP_PAGE_URL?.trim() || "http://localhost:3000/admin-setup/";
     return validatedPageUrl(pageUrl, "ADMIN_SETUP_PAGE_URL").toString();
-}
-
-function verificationPageUrl(pageUrl: string): URL {
-    return validatedPageUrl(pageUrl, "VERIFICATION_PAGE_URL");
 }
 
 function validatedPageUrl(pageUrl: string, envName: string): URL {

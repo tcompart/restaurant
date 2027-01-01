@@ -3,6 +3,8 @@ import {
     AuthService,
     CompleteRegistrationInput,
     LoginInput,
+    PasswordResetInput,
+    PasswordResetRequestInput,
     PromoteInitialAdminInput,
     RegisterInitialAdminInput,
     RegisterInput
@@ -29,6 +31,14 @@ export class AuthController {
 
     login(input: LoginInput): ReturnType<AuthService["login"]> {
         return this.service.login(input);
+    }
+
+    requestPasswordReset(input: PasswordResetRequestInput): Promise<void> {
+        return this.service.requestPasswordReset(input);
+    }
+
+    resetPassword(input: PasswordResetInput): Promise<void> {
+        return this.service.resetPassword(input);
     }
 
     verifyToken(token: string): Promise<AuthenticatedUser> {

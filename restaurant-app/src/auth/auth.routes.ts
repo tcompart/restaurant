@@ -3,6 +3,7 @@ import {
     getAdminSetupStore,
     getAuthJwtSecret,
     getAuthRepository,
+    getPasswordResetDelivery,
     getSecurityCodec,
     getVerificationDelivery
 } from "../bootstrap/service-injection";
@@ -20,7 +21,7 @@ export function getAuthController(
     jwtSecret = getAuthJwtSecret(),
     adminSetup = getAdminSetupStore()
 ): AuthController {
-    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery, adminSetup));
+    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery, adminSetup, getPasswordResetDelivery));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -98,6 +99,40 @@ export function loginRoute(controllerFactory: AuthControllerFactory = getAuthCon
                 password: body.password
             });
             sendJson(res, 200, result);
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function requestPasswordResetRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.email !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Email is required."));
+            return;
+        }
+
+        try {
+            await controllerFactory().requestPasswordReset({email: body.email});
+            sendJson(res, 202, {message: "If a verified account exists for this email, a reset link has been sent."});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function confirmPasswordResetRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.resetToken !== "string" || typeof body.password !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Reset token and password are required."));
+            return;
+        }
+
+        try {
+            await controllerFactory().resetPassword({resetToken: body.resetToken, password: body.password});
+            res.status(204).end();
         } catch (error) {
             sendAuthError(res, error);
         }

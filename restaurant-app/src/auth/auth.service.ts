@@ -6,6 +6,7 @@ import {
     InvalidAuthRequestError,
     InvalidCredentialsError,
     InvalidTokenError,
+    PasswordResetUnavailableError,
     UserNotFoundError,
     VerificationDeliveryUnavailableError
 } from "./auth.errors";
@@ -16,6 +17,7 @@ import {EmailNotifier} from "./notifier/notifier.types";
 
 const TOKEN_LIFETIME_SECONDS = 60 * 60;
 const EMAIL_VERIFICATION_LIFETIME_MS = 24 * 60 * 60 * 1000;
+const PASSWORD_RESET_LIFETIME_MS = 60 * 60 * 1000;
 const TOKEN_ISSUER = "restaurant-app";
 const TOKEN_AUDIENCE = "restaurant-app-api";
 const VALID_ROLES: Set<UserRole> = new Set(["USER", "STAFF", "ADMIN"]);
@@ -41,6 +43,15 @@ function maskEmail(email: string): string {
     return `${maskedLocal}@${domain}`;
 }
 
+function linkWithToken(pageUrl: string, rawToken: string): {url: string; safeUrl: string} {
+    const link = new URL(pageUrl);
+    link.hash = new URLSearchParams({token: rawToken}).toString();
+    const url = link.toString();
+    const safeUrl = url.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+        .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    return {url, safeUrl};
+}
+
 export interface RegisterInput {
     name: string;
     email: string;
@@ -54,6 +65,15 @@ export interface CompleteRegistrationInput {
 
 export interface LoginInput {
     email: string;
+    password: string;
+}
+
+export interface PasswordResetRequestInput {
+    email: string;
+}
+
+export interface PasswordResetInput {
+    resetToken: string;
     password: string;
 }
 
@@ -80,7 +100,8 @@ export class AuthService {
         private readonly codec: SecurityCodec,
         private readonly jwtSecret: string,
         private readonly getVerificationDelivery?: () => VerificationDelivery,
-        private readonly adminSetup?: AdminSetupStore
+        private readonly adminSetup?: AdminSetupStore,
+        private readonly getPasswordResetDelivery?: () => VerificationDelivery
     ) {
         if (Buffer.byteLength(jwtSecret) < 32) {
             throw new Error("AUTH_JWT_SECRET must be at least 32 bytes");
@@ -155,11 +176,7 @@ export class AuthService {
             roles
         );
 
-        const verificationUrl = new URL(delivery.pageUrl);
-        verificationUrl.hash = new URLSearchParams({token: rawToken}).toString();
-        const url = verificationUrl.toString();
-        const safeUrl = url.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
-            .replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+        const {url, safeUrl} = linkWithToken(delivery.pageUrl, rawToken);
         try {
             await delivery.notifier.sendVerificationEmail({
                 toEmail: registration.email,
@@ -216,6 +233,66 @@ export class AuthService {
             token: this.createToken(user),
             user: this.toAuthenticatedUser(user)
         };
+    }
+
+    async requestPasswordReset(input: PasswordResetRequestInput): Promise<void> {
+        if (!input || typeof input.email !== "string" || input.email.length > 254 || !isValidEmail(input.email.trim())) {
+            throw new InvalidAuthRequestError("A valid email address is required.");
+        }
+        const delivery = this.passwordResetDelivery();
+
+        const user = await this.repository.findByEmailHashes(this.codec.emailHashCandidates(input.email));
+        if (!user?.is_verified) {
+            return;
+        }
+
+        const {rawToken, tokenHash} = this.codec.verifyTokenCreate();
+        await this.repository.replacePasswordResetToken(
+            user.id,
+            tokenHash,
+            new Date(Date.now() + PASSWORD_RESET_LIFETIME_MS)
+        );
+
+        const {url, safeUrl} = linkWithToken(delivery.pageUrl, rawToken);
+        try {
+            await delivery.notifier.sendVerificationEmail({
+                toEmail: this.codec.emailDec(user.emailEnc).value,
+                subject: "Passwort zurücksetzen",
+                text: `Über diesen Link setzt du ein neues Passwort: ${url}\n\nDer Link ist eine Stunde gültig. Falls du das nicht angefordert hast, kannst du diese E-Mail ignorieren.`,
+                html: `<p>Über diesen Link setzt du ein neues Passwort:</p><p><a href="${safeUrl}">Passwort zurücksetzen</a></p><p>Der Link ist eine Stunde gültig. Falls du das nicht angefordert hast, kannst du diese E-Mail ignorieren.</p>`
+            });
+        } catch (error) {
+            console.error("Password reset email delivery failed.", error);
+        }
+    }
+
+    private passwordResetDelivery(): VerificationDelivery {
+        if (!this.getPasswordResetDelivery) {
+            throw new PasswordResetUnavailableError();
+        }
+        try {
+            return this.getPasswordResetDelivery();
+        } catch (error) {
+            if (error instanceof VerificationDeliveryUnavailableError) throw new PasswordResetUnavailableError();
+            throw error;
+        }
+    }
+
+    async resetPassword(input: PasswordResetInput): Promise<void> {
+        if (!input || typeof input.resetToken !== "string" ||
+            input.resetToken.length === 0 || input.resetToken.length > 256) {
+            throw new InvalidAuthRequestError("A valid reset token is required.");
+        }
+        if (typeof input.password !== "string" || input.password.length === 0 || input.password.length > 128) {
+            throw new InvalidAuthRequestError("Password must contain between 1 and 128 characters.");
+        }
+
+        const user = await this.repository.resetPassword(
+            this.codec.verifyTokenHash(input.resetToken),
+            new Date(),
+            await this.codec.passwordHash(input.password)
+        );
+        if (!user) throw new InvalidTokenError();
     }
 
     private async authenticateCredentials(input: LoginInput): Promise<User> {
