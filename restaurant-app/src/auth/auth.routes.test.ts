@@ -59,7 +59,7 @@ describe("authentication routes", () => {
 
         const completionResponse = await request(app).post("/auth/verify").send({
             verificationToken,
-            phone: "+15551234567",
+            phone: "+491701234567",
             password: "A-secure-test-password"
         });
         expect(completionResponse.status).toBe(200);
@@ -92,7 +92,7 @@ describe("authentication routes", () => {
             .send({name: "Alex Example"});
         const completionResponse = await request(app)
             .post("/auth/verify")
-            .send({verificationToken: "token", phone: "+15551234567"});
+            .send({verificationToken: "token", phone: "+491701234567"});
         const verifyResponse = await request(app).get("/auth/verify");
 
         expect(registrationResponse.status).toBe(400);
@@ -140,7 +140,7 @@ describe("authentication routes", () => {
             expect(token).toEqual(expect.any(String));
             await expect(controller.completeRegistration({
                 verificationToken: token!,
-                phone: "+15551234567",
+                phone: "+491701234567",
                 password: "A-secure-test-password"
             })).resolves.toMatchObject({user: {name: "Alex Example"}});
         } finally {

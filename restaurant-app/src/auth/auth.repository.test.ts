@@ -57,4 +57,27 @@ describe("InMemoryAuthenticationRepository", () => {
         await expect(repository.hasValidEmailVerificationToken("second", now)).resolves.toBe(true);
         await expect(repository.findById(second.id)).resolves.toMatchObject({is_verified: false});
     });
+
+    it("replaces earlier reset tokens and consumes a valid one exactly once", async () => {
+        const pending = await repository.createPendingUserWithToken(user, "token", expiresAt);
+        await repository.completeRegistration("token", now, details);
+        await repository.replacePasswordResetToken(pending.id, "earlier", expiresAt);
+        await repository.replacePasswordResetToken(pending.id, "latest", expiresAt);
+
+        await expect(repository.resetPassword("earlier", now, "new-hash")).resolves.toBeUndefined();
+        await expect(repository.resetPassword("latest", expiresAt, "new-hash")).resolves.toBeUndefined();
+        await expect(repository.hasValidEmailVerificationToken("latest", now)).resolves.toBe(false);
+        await expect(repository.resetPassword("latest", now, "new-hash")).resolves.toMatchObject({passwordHash: "new-hash"});
+        await expect(repository.resetPassword("latest", now, "other-hash")).resolves.toBeUndefined();
+    });
+
+    it("does not reset the password of an unverified account or with a verification token", async () => {
+        const pending = await repository.createPendingUserWithToken(user, "token", expiresAt);
+        await expect(repository.resetPassword("token", now, "new-hash")).resolves.toBeUndefined();
+        await repository.replacePasswordResetToken(pending.id, "reset", expiresAt);
+
+        await expect(repository.resetPassword("reset", now, "new-hash")).resolves.toBeUndefined();
+        await expect(repository.findById(pending.id)).resolves.toMatchObject({passwordHash: null});
+        await expect(repository.hasValidEmailVerificationToken("token", now)).resolves.toBe(true);
+    });
 });

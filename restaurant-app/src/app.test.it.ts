@@ -58,6 +58,14 @@ describe('Restaurant', () => {
           "rel": "urn:verifyToken",
         },
         {
+          "href": `http://${host}:3000/auth/password-reset`,
+          "rel": "urn:requestPasswordReset",
+        },
+        {
+          "href": `http://${host}:3000/auth/password-reset/confirm`,
+          "rel": "urn:confirmPasswordReset",
+        },
+        {
           "href": `http://${host}:3000/reservations`,
           "rel": "urn:addReservation",
         },

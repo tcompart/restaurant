@@ -72,6 +72,9 @@ export interface SecurityCodec {
     // Verification, login, and password-reset tokens
     verifyTokenCreate(byteLength?: number): ActionToken;
     verifyTokenHash(rawToken: string): string;
+
+    // Short numeric codes (SMS codes), bound to a user and a purpose
+    phoneCodeHash(userId: string, purpose: string, code: string): string;
 }
 
 export function createKeyRingFromEnv(env = process.env): KeyRing {
@@ -292,6 +295,14 @@ export function createSecurityCodec(ring: KeyRing): SecurityCodec {
         verifyTokenHash(rawToken: string): string {
             return createHash('sha256').update(rawToken, 'utf8').digest('hex');
         },
+
+        phoneCodeHash(userId: string, purpose: string, code: string): string {
+            const { pepperKey } = getKeySet(ring.activeId);
+            const digest = createHmac('sha256', pepperKey)
+                .update(JSON.stringify([userId, purpose, code.trim()]), 'utf8')
+                .digest('hex');
+            return 'v1:' + ring.activeId + ':code:' + digest;
+        },
     };
 }
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -337,6 +348,7 @@ function computeTotpStep(secret: Buffer, step: number): string {
     const counter = Buffer.alloc(8);
     counter.writeBigUInt64BE(BigInt(step));
     const hmac = createHmac('sha1', secret).update(counter).digest();
+    // noinspection DuplicatedCode - the following code is duplicated in security.test.ts for testing purposes
     const offset = hmac.at(-1)! & 0x0f;
     // noinspection DuplicatedCode - the following code is duplicated in security.test.ts for testing purposes
     const binary =

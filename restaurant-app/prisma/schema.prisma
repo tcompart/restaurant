@@ -17,6 +17,8 @@ model Reservation {
   createdAt DateTime           @default(now())
   at        DateTime
   quantity  Int                @default(0)
+  // The foreign key "Reservation_userId_fkey" (Reservation.userId -> auth."User".id) exists only in the
+  // SQL migrations, because the public and auth schemas are kept separate with different database users.
   userId    String
   status    ReservationStatus  @default(PENDING)
   tables    ReservationTable[]
@@ -171,12 +173,13 @@ model User {
   roles              UserRole[]          @default([USER])
   passwordHash       String?
   totpSecret         String?
+  totpPendingSecret  String?
   createdAt          DateTime            @default(now())
   updatedAt          DateTime            @updatedAt
   is_verified        Boolean             @default(false)
-  is_2fa_enabled     Boolean             @default(false)
   verificationTokens VerificationToken[]
   authBackupCodes    AuthBackupCode[]
+  smsSends           SmsSend[]
 
   @@schema("auth")
 }
@@ -185,6 +188,8 @@ enum VerificationsMode {
   EMAIL_VERIFY
   PHONE_VERIFY
   PASSWORD_RESET
+  LOGIN_2FA
+  PASSWORD_RESET_2FA
 
   @@schema("auth")
 }
@@ -196,6 +201,7 @@ model VerificationToken {
   type      VerificationsMode
   createdAt DateTime          @default(now())
   expiresAt DateTime
+  attempts  Int               @default(0)
   user      User              @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@schema("auth")
@@ -203,11 +209,23 @@ model VerificationToken {
 
 model AuthBackupCode {
   id        String   @id @default(uuid())
-  code_hash String   @unique
+  code_hash String
   userId    String
   used      Boolean  @default(false)
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  @@unique([userId, code_hash])
+  @@schema("auth")
+}
+
+model SmsSend {
+  id      String            @id @default(uuid())
+  userId  String
+  purpose VerificationsMode
+  sentAt  DateTime          @default(now())
+  user    User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sentAt])
   @@schema("auth")
 }

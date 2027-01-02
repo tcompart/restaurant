@@ -60,6 +60,34 @@ describe("DatabaseUserRepository integration", () => {
         await expect(repository.completeRegistration(token, now, registration)).resolves.toBeUndefined();
     });
 
+    it("replaces earlier reset tokens and consumes a valid one exactly once", async () => {
+        const {user, token} = await createPending();
+        await repository.completeRegistration(token, now, details(`${prefix}-reset`));
+        const earlier = `reset-earlier-${prefix}`;
+        const latest = `reset-latest-${prefix}`;
+        await repository.replacePasswordResetToken(user.id, earlier, expiresAt);
+        await repository.replacePasswordResetToken(user.id, latest, expiresAt);
+
+        await expect(repository.resetPassword(earlier, now, "new-hash")).resolves.toBeUndefined();
+        await expect(repository.resetPassword(latest, expiresAt, "new-hash")).resolves.toBeUndefined();
+        await expect(repository.hasValidEmailVerificationToken(latest, now)).resolves.toBe(false);
+        await expect(repository.resetPassword(latest, now, "new-hash")).resolves.toMatchObject({
+            id: user.id, passwordHash: "new-hash"
+        });
+        await expect(repository.resetPassword(latest, now, "other-hash")).resolves.toBeUndefined();
+        await expect(repository.findById(user.id)).resolves.toMatchObject({passwordHash: "new-hash"});
+    });
+
+    it("does not reset the password of an unverified account or with a verification token", async () => {
+        const {user, token} = await createPending();
+        await expect(repository.resetPassword(token, now, "new-hash")).resolves.toBeUndefined();
+        await repository.replacePasswordResetToken(user.id, `reset-pending-${prefix}`, expiresAt);
+
+        await expect(repository.resetPassword(`reset-pending-${prefix}`, now, "new-hash")).resolves.toBeUndefined();
+        await expect(repository.findById(user.id)).resolves.toMatchObject({passwordHash: null});
+        await expect(repository.hasValidEmailVerificationToken(token, now)).resolves.toBe(true);
+    });
+
     it("rolls back token consumption when the phone already belongs to another account", async () => {
         const first = await createPending();
         const second = await createPending();

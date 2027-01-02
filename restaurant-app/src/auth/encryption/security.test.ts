@@ -5,14 +5,8 @@ import {
     type SecurityCodec,
 } from './security';
 
-function generateTotpCode(base32Secret: string, timestampMs = Date.now()): string {
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-    const clean = base32Secret.toUpperCase();
-    let bits = 0;
-    let value = 0;
-    const bytes: number[] = [];
-
-    for (const char of clean) {
+function iteratePasswort(input: string, value: number, alphabet: string, bits: number, bytes: number[]) {
+    for (const char of input) {
         value = (value << 5) | alphabet.indexOf(char);
         bits += 5;
         if (bits >= 8) {
@@ -20,6 +14,26 @@ function generateTotpCode(base32Secret: string, timestampMs = Date.now()): strin
             bits -= 8;
         }
     }
+}
+
+function generateHmac(hmac: NonSharedBuffer, offset: number) {
+    const binary =
+        ((hmac[offset]! & 0x7f) << 24) |
+        ((hmac[offset + 1]! & 0xff) << 16) |
+        ((hmac[offset + 2]! & 0xff) << 8) |
+        (hmac[offset + 3]! & 0xff);
+
+    return String(binary % 1_000_000).padStart(6, '0');
+}
+
+function generateTotpCode(base32Secret: string, timestampMs = Date.now()): string {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    const clean = base32Secret.toUpperCase();
+    let bits = 0;
+    let value = 0;
+    const bytes: number[] = [];
+
+    iteratePasswort(clean, value, alphabet, bits, bytes);
 
     const step = Math.floor(timestampMs / 1000 / 30);
     const counter = Buffer.alloc(8);
@@ -28,13 +42,7 @@ function generateTotpCode(base32Secret: string, timestampMs = Date.now()): strin
     const hmac = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
     // noinspection DuplicatedCode - this is needed code to verify in security.test.ts that the TOTP generation is correct and matches RFC 6238 test vectors
     const offset = hmac[hmac.length - 1]! & 0x0f;
-    const binary =
-        ((hmac[offset]! & 0x7f) << 24) |
-        ((hmac[offset + 1]! & 0xff) << 16) |
-        ((hmac[offset + 2]! & 0xff) << 8) |
-        (hmac[offset + 3]! & 0xff);
-
-    return String(binary % 1_000_000).padStart(6, '0');
+    return generateHmac(hmac, offset);
 }
 
 describe('SecurityCodec', () => {
@@ -190,6 +198,17 @@ describe('SecurityCodec', () => {
             expect(tokenHash).toMatch(/^[0-9a-f]{64}$/);
             expect(codec.verifyTokenHash(rawToken)).toBe(tokenHash);
             expect(codec.verifyTokenHash(`${rawToken}changed`)).not.toBe(tokenHash);
+        });
+    });
+
+    describe('phone codes', () => {
+        it('binds short codes to the user and the purpose with a keyed hash', () => {
+            const hash = codec.phoneCodeHash('user-1', 'PHONE_VERIFY', '123456');
+            expect(codec.phoneCodeHash('user-1', 'PHONE_VERIFY', '123456')).toBe(hash);
+            expect(codec.phoneCodeHash('user-2', 'PHONE_VERIFY', '123456')).not.toBe(hash);
+            expect(codec.phoneCodeHash('user-1', 'LOGIN_2FA', '123456')).not.toBe(hash);
+            expect(codec.phoneCodeHash('user-1', 'PHONE_VERIFY', '654321')).not.toBe(hash);
+            expect(hash).not.toBe(codec.verifyTokenHash('123456'));
         });
     });
 

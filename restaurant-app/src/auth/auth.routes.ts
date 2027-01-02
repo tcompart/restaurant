@@ -3,11 +3,13 @@ import {
     getAdminSetupStore,
     getAuthJwtSecret,
     getAuthRepository,
+    getPasswordResetDelivery,
     getSecurityCodec,
+    getSmsNotifier,
     getVerificationDelivery
 } from "../bootstrap/service-injection";
 import {AuthController} from "./auth.controller";
-import {AuthError, InvalidAuthRequestError, InvalidTokenError} from "./auth.errors";
+import {AuthError, InvalidAuthRequestError, InvalidTokenError, TooManyRequestsError} from "./auth.errors";
 import {AuthService} from "./auth.service";
 import {UserRole} from "./user";
 import {sendError, sendJson} from "../http/response";
@@ -20,7 +22,7 @@ export function getAuthController(
     jwtSecret = getAuthJwtSecret(),
     adminSetup = getAdminSetupStore()
 ): AuthController {
-    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery, adminSetup));
+    return new AuthController(new AuthService(repository, codec, jwtSecret, getVerificationDelivery, adminSetup, getPasswordResetDelivery, getSmsNotifier));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -29,6 +31,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function sendAuthError(res: Response, error: unknown): void {
     if (error instanceof AuthError) {
+        if (error instanceof TooManyRequestsError) {
+            res.setHeader("Retry-After", String(Math.max(1, Math.ceil(error.retryAfterSeconds))));
+        }
         sendJson(res, error.statusCode, {message: error.message});
         return;
     }
@@ -104,6 +109,44 @@ export function loginRoute(controllerFactory: AuthControllerFactory = getAuthCon
     };
 }
 
+export function requestPasswordResetRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.email !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Email is required."));
+            return;
+        }
+
+        try {
+            await controllerFactory().requestPasswordReset({email: body.email});
+            sendJson(res, 202, {message: "If a verified account exists for this email, a reset link has been sent."});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function confirmPasswordResetRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.resetToken !== "string" || typeof body.password !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Reset token and password are required."));
+            return;
+        }
+
+        try {
+            const challenge = await controllerFactory().resetPassword({resetToken: body.resetToken, password: body.password});
+            if (challenge) {
+                sendJson(res, 200, challenge);
+                return;
+            }
+            res.status(204).end();
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
 export function verifyTokenRoute(controllerFactory: AuthControllerFactory = getAuthController) {
     return async (req: Request, res: Response, _next: NextFunction) => {
         const authorization = req.get("authorization");
@@ -116,6 +159,201 @@ export function verifyTokenRoute(controllerFactory: AuthControllerFactory = getA
         try {
             const user = await controllerFactory().verifyToken(match[1]!);
             sendJson(res, 200, {user});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+function userIdOf(req: Request): string {
+    return req.user!.id;
+}
+
+export function requestPhoneVerificationRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        try {
+            await controllerFactory().requestPhoneVerification(userIdOf(req));
+            sendJson(res, 202, {message: "A verification code has been sent by SMS."});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function confirmPhoneVerificationRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.code !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Verification code is required."));
+            return;
+        }
+        try {
+            const result = await controllerFactory().confirmPhoneVerification(userIdOf(req), body.code);
+            sendJson(res, 200, {...result, phoneVerified: true});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function twoFactorStatusRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        try {
+            sendJson(res, 200, await controllerFactory().getTwoFactorStatus(userIdOf(req)));
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function startTotpSetupRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        try {
+            sendJson(res, 200, await controllerFactory().startTotpSetup(userIdOf(req)));
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function confirmTotpSetupRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.code !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Verification code is required."));
+            return;
+        }
+        try {
+            sendJson(res, 200, await controllerFactory().confirmTotpSetup(userIdOf(req), body.code));
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function requestTwoFactorSmsCodeRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        try {
+            await controllerFactory().requestTwoFactorSmsCode(userIdOf(req));
+            sendJson(res, 202, {message: "A confirmation code has been sent by SMS."});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+function twoFactorConfirmation(body: unknown): {password: string; method: string; code: string} | undefined {
+    if (!isRecord(body) || typeof body.password !== "string" || typeof body.code !== "string" ||
+        (body.method !== undefined && typeof body.method !== "string")) {
+        return undefined;
+    }
+    return {password: body.password, method: body.method as string, code: body.code};
+}
+
+export function disableTwoFactorRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const input = twoFactorConfirmation(req.body);
+        if (!input) {
+            sendAuthError(res, new InvalidAuthRequestError("Password, two-factor method, and code are required."));
+            return;
+        }
+        try {
+            await controllerFactory().disableTwoFactor(userIdOf(req), input);
+            res.status(204).end();
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function regenerateBackupCodesRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const input = twoFactorConfirmation(req.body);
+        if (!input) {
+            sendAuthError(res, new InvalidAuthRequestError("Password, two-factor method, and code are required."));
+            return;
+        }
+        try {
+            sendJson(res, 200, await controllerFactory().regenerateBackupCodes(userIdOf(req), input));
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function requestLoginSmsCodeRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.challengeToken !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Challenge token is required."));
+            return;
+        }
+        try {
+            await controllerFactory().requestLoginSmsCode(body.challengeToken);
+            sendJson(res, 202, {message: "A login code has been sent by SMS."});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+function twoFactorLogin(body: unknown): {challengeToken: string; method?: string; code: string} | undefined {
+    if (!isRecord(body) || typeof body.challengeToken !== "string" || typeof body.code !== "string" ||
+        (body.method !== undefined && typeof body.method !== "string")) {
+        return undefined;
+    }
+    return {challengeToken: body.challengeToken, method: body.method as string | undefined, code: body.code};
+}
+
+export function completeLoginTwoFactorRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const input = twoFactorLogin(req.body);
+        if (!input) {
+            sendAuthError(res, new InvalidAuthRequestError("Challenge token, two-factor method, and code are required."));
+            return;
+        }
+        try {
+            sendJson(res, 200, await controllerFactory().completeLoginTwoFactor(input));
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function requestPasswordResetSmsCodeRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        if (!isRecord(body) || typeof body.challengeToken !== "string" || typeof body.resetToken !== "string") {
+            sendAuthError(res, new InvalidAuthRequestError("Challenge token and reset token are required."));
+            return;
+        }
+        try {
+            await controllerFactory().requestPasswordResetSmsCode(body.challengeToken, body.resetToken);
+            sendJson(res, 202, {message: "A confirmation code has been sent by SMS."});
+        } catch (error) {
+            sendAuthError(res, error);
+        }
+    };
+}
+
+export function resetPasswordWithTwoFactorRoute(controllerFactory: AuthControllerFactory = getAuthController) {
+    return async (req: Request, res: Response, _next: NextFunction) => {
+        const body = req.body;
+        const input = twoFactorLogin(body);
+        if (!input || !isRecord(body) || typeof body.resetToken !== "string" || typeof body.password !== "string") {
+            sendAuthError(
+                res,
+                new InvalidAuthRequestError("Challenge token, reset token, password, two-factor method, and code are required.")
+            );
+            return;
+        }
+        try {
+            await controllerFactory().resetPasswordWithTwoFactor({
+                ...input,
+                resetToken: body.resetToken as string,
+                password: body.password as string
+            });
+            res.status(204).end();
         } catch (error) {
             sendAuthError(res, error);
         }

@@ -1,7 +1,7 @@
 # Build Stage 1
 # This build created a staging docker image
 #
-FROM node:24 AS build
+FROM node:26 AS build
 LABEL org.opencontainers.image.authors="Torsten Compart schreibtanmich@gmail.com"
 WORKDIR /app
 COPY . .
@@ -18,7 +18,7 @@ RUN npm run build
 # Build Stage 2
 # This build takes the production build from staging build
 #
-FROM node:24-slim AS production
+FROM node:26-slim AS production
 ARG USERNAME=nonroot
 ARG USER_UID=1111
 ARG USER_GID=$USER_UID

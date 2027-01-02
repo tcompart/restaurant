@@ -16,7 +16,7 @@ interface SevenIoSmsResponse {
 
 export function createSevenIoSmsNotifier(config: SevenIoConfig): SmsNotifier {
     return {
-        async sendLoginCode(toPhone: string, text: string): Promise<void> {
+        async sendSms(toPhone: string, text: string): Promise<void> {
             const normalizedRecipient = toPhone.trim().replace(/^\+/, '');
 
             const response = await fetch('https://gateway.seven.io/api/sms', {
