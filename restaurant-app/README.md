@@ -16,6 +16,18 @@ Docker build context are also in this directory; run `fly deploy --ha=false --no
 * `npm run test:bdd` – executable Cucumber acceptance scenarios (also run in GitHub Actions).
 * https://medium.com/rahasak/container-vulnerability-scan-with-syft-and-grype-f4ec9cd4d7f1
 
+### Database migrations
+
+Phone verification and two-factor authentication are added by the migration
+`20270101120000_phone_verification_and_2fa` (`npm run db:deploy` applies migrations).
+It drops the former `is_2fa_enabled` flag, because available factors are derived.
+
+The foreign key `Reservation_userId_fkey` (`Reservation.userId` to `auth."User".id`)
+exists only in the SQL migrations, not in `schema.prisma`, because the `public` and
+`auth` schemas are separated and use different database users. Create new migrations
+with `prisma migrate dev --create-only`, remove any proposed
+`DROP CONSTRAINT "Reservation_userId_fkey"`, and only then apply the migration.
+
 ### Environment variables
 
 The application does not include credentials in its Docker image. Set local
@@ -56,6 +68,8 @@ protected runtime secrets, such as Fly.io secrets, not in a checked-in file.
 | `PORT` | Optional | HTTP port; defaults to `3000`. |
 | `AUTH_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `auth_service` role, restricted to the `auth` schema. |
 | `RESERVATION_DATABASE_URL` | Required in `PROD` | PostgreSQL connection for the `reservation_service` role. |
+| `SEVEN_IO_API_KEY` | Optional; required for SMS in `PROD` | API key for seven.io SMS delivery (phone verification and SMS second factor). |
+| `SEVEN_IO_SENDER` | Optional | Sender name or number used for seven.io SMS. |
 | `DATABASE_URL` | Deployment/migration environment | PostgreSQL admin connection used to apply migrations; it is not passed to the running application container. |
 
 The local `config/env.LOCAL` already supplies database URLs, `NODE_ENV`, and
@@ -118,6 +132,8 @@ Password reset emails link to `https://app.nicoco.de/passwort-zuruecksetzen/`
 and count against the same limit.
 `EMAIL_PROVIDER`, `VERIFICATION_PAGE_URL`, and `PASSWORD_RESET_PAGE_URL` apply only outside `PROD`. The
 backend permits browser requests from `https://app.nicoco.de` in `PROD`.
+CORS allows `GET`, `POST`, `PATCH`, `DELETE`, and `OPTIONS` for the permitted frontend
+origin and exposes the `Retry-After` response header.
 
 **Rollout limitation:** If delivery fails, the message is lost, or the link
 expires after 24 hours, the pending user remains in PostgreSQL and cannot
@@ -234,13 +250,25 @@ when the server restarts. Each server process has its own separate data.
 * `POST /auth/verify`
   * Completes registration using `verificationToken`, `phone`, and `password`.
     The token is single-use and expires after 24 hours.
+  * The phone number is validated with `libphonenumber-js` and stored in E.164
+    format (for example `0170 1234567` becomes `+491701234567`). Numbers without
+    a country code are interpreted as German (`DE`). Invalid numbers return `400`;
+    a number already used by another account returns `409`.
   * Success: `200` with a one-hour JWT and the public user profile. The account
     is verified and signed in immediately; phone verification is not implied.
   * Invalid or expired tokens return `401`; invalid input returns `400`.
 * `POST /auth/login`
   * Requires `email` and `password`.
-  * Only verified accounts can sign in. Success: `200` with a signed HS256 JWT
-    and the public user profile. Invalid credentials return `401`.
+  * Only verified accounts can sign in. Without a second factor, success is `200`
+    with a signed HS256 JWT and the public user profile. Invalid credentials
+    return `401`.
+  * When the account has a verified phone number or confirmed TOTP, a correct
+    password returns `200` with `{twoFactorRequired: true, challengeToken, methods}`
+    instead of a login token. `methods` lists the available factors, SMS first,
+    for example `["sms", "totp", "backup"]`. The challenge token is a single-use
+    HS256 JWT with audience `restaurant-app-2fa`, valid for five minutes, and is
+    not accepted as a login token. Reaching five open login challenges means further requests return `429`
+    with `Retry-After`.
 * `GET /auth/verify`
   * Requires `Authorization: Bearer <token>`.
   * Success: `200` with the current public user profile. Missing, invalid, or
@@ -258,10 +286,92 @@ when the server restarts. Each server process has its own separate data.
 * `POST /auth/password-reset/confirm`
   * Requires `resetToken` and `password` (1 to 128 characters) and replaces the
     password.
+  * When the account has a second factor, a valid reset link returns `200` with
+    `{twoFactorRequired: true, challengeToken, methods}` and does not consume the
+    reset link or change the password. Complete the reset with
+    `POST /auth/password-reset/confirm/2fa`.
   * Success: `204`; the user then signs in with the new password. Invalid,
     used, or expired tokens return `401`; invalid input returns `400`.
   * Login JWTs issued before the reset stay valid until they expire (at most
     one hour), since token revocation is not implemented.
+* `POST /auth/phone/verification` (requires `Authorization: Bearer <login token>`)
+  * Optional step. Sends a six-digit code by SMS to the phone number of the signed-in user.
+    The code is valid for 10 minutes. A new code can be requested after 60 seconds.
+  * Success: `202`. If the phone number is already verified, nothing is sent and
+    the response is still `202`. Within the 60-second cooldown: `429`. When SMS
+    delivery is not configured or fails: `503`. Missing login token: `401`.
+* `POST /auth/phone/verification/confirm` (requires login token)
+  * Requires `code` (six digits). On success the phone number counts as verified,
+    which makes SMS available as a second factor.
+  * Success: `200` with `{user, phoneVerified: true}`. When backup codes are
+    created for the first time, the response also contains `backupCodes`
+    (10 codes), which are shown only once. Wrong, expired, or already used codes
+    return `401`; after three wrong attempts the code is discarded. Missing
+    `code` returns `400`.
+* `GET /auth/2fa` (requires login token)
+  * Success: `200` with `{phoneVerified, totpEnabled, smsEnabled, twoFactorEnabled, backupCodesRemaining}`.
+    `smsEnabled` is true when the user has a verified phone number; `totpEnabled`
+    is true when a TOTP secret has been confirmed; `twoFactorEnabled` is true
+    when at least one of them is true.
+* `POST /auth/2fa/totp/setup` (requires login token)
+  * Creates a pending TOTP secret. Success: `200` with `{secret, otpauthUri}`;
+    `secret` is the Base32 secret for manual entry and `otpauthUri` can be shown
+    as a QR code. TOTP is not active until it is confirmed. Returns `400` when
+    TOTP is already enabled.
+* `POST /auth/2fa/totp/confirm` (requires login token)
+  * Requires `code` from the authenticator app. Success: `200` with
+    `{backupCodes}` when backup codes are created, otherwise `{}`. A wrong code
+    returns `401`; no pending setup or missing `code` returns `400`.
+* `POST /auth/2fa/sms/code` (requires login token)
+  * Sends an SMS code that can be used as the current factor when disabling TOTP
+    or regenerating backup codes. Success: `202`; cooldown `429`; SMS unavailable `503`;
+    SMS not available as a factor `400`.
+* `DELETE /auth/2fa` (requires login token)
+  * Requires `password` and `code`, and optionally `method` (`sms`, `totp`, or
+    `backup`; default `sms` when SMS is available, otherwise `totp`).
+  * Removes the TOTP secret and all backup codes. Success: `204`. A verified
+    phone number stays verified, so SMS remains a second factor. Wrong password
+    or code returns `401`.
+* `POST /auth/2fa/backup-codes` (requires login token)
+  * Same body as `DELETE /auth/2fa`. Replaces all backup codes. Success: `200`
+    with `{backupCodes}` (10 new codes, shown once).
+* `POST /auth/login/2fa/sms`
+  * Requires `challengeToken`. Sends a login code by SMS. Success: `202`;
+    cooldown `429`; invalid or expired challenge `401`; SMS unavailable `503`.
+* `POST /auth/login/2fa`
+  * Requires `challengeToken` and `code`; `method` is optional and defaults to
+    `sms` when SMS is available, otherwise `totp`. Success: `200` with the login
+    token and the public user profile. Wrong code: `401`; after five failed
+    attempts the challenge is invalid. A backup code can be used once.
+* `POST /auth/password-reset/2fa/sms`
+  * Requires `challengeToken` and `resetToken`. Sends an SMS code. Success: `202`.
+* `POST /auth/password-reset/confirm/2fa`
+  * Requires `challengeToken`, `resetToken`, `password`, and `code`; `method` is
+    optional as for login. Success: `204`. Invalid challenge, reset link, or a
+    challenge that belongs to another reset link returns `401`.
+
+Two-factor authentication is optional and is not enforced for `STAFF` or `ADMIN`.
+SMS is sent through seven.io when `SEVEN_IO_API_KEY` is set (optional sender in
+`SEVEN_IO_SENDER`). Without a key, `PROD` answers SMS requests with `503`, while
+local development logs the SMS text to the console.
+
+Available second factors are derived from the account; there is no stored 2FA flag.
+SMS is available when the phone number is verified, and TOTP when `totpSecret` is
+set. SMS is the default and TOTP the alternative. Ten single-use backup codes serve
+as recovery and are shown only once.
+
+* All SMS codes (phone verification, login, and password reset) have six digits,
+  expire after 10 minutes, and are discarded after three wrong attempts. They are
+  stored as an HMAC-SHA256 bound to the user and the purpose. A new code replaces
+  the previous code for the same purpose.
+* Every SMS send is recorded separately from its code in `auth."SmsSend"`
+  (or in memory when using the in-memory repositories), so limits remain in effect after a code is used
+  or discarded. A user can request one SMS per 60 seconds and purpose, and at most
+  five SMS across all purposes within a rolling hour. Exceeding either limit returns
+  `429` with a `Retry-After` header in seconds.
+* The frontend uses `/telefon-bestaetigen/` for phone verification and
+  `/sicherheit/` for TOTP setup. TOTP setup shows a QR code generated in the browser
+  with `qrcode.react`, together with the key for manual entry.
 
 ### Reservation endpoints
 
@@ -378,3 +488,4 @@ The deployment pipeline runs `prisma generate` and `prisma migrate deploy` befor
 * `ACTIVE_KEY_ID` – identifier of the active application master key.
 * `APP_MASTER_KEYS` – protected key ring containing the active key and any retained keys needed to read existing data.
 * `MAILERSEND_API_TOKEN` – MailerSend API token with permission to send from the configured domain.
+* `SEVEN_IO_API_KEY` – seven.io API key for SMS delivery (for local development, this can be omitted; in production, it is required for phone verification and SMS second factor).

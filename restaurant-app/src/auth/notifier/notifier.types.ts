@@ -3,7 +3,7 @@ export interface EmailNotifier {
 }
 
 export interface SmsNotifier {
-    sendLoginCode(to: string, code: string): Promise<void>;
+    sendSms(to: string, text: string): Promise<void>;
 }
 
 export interface MailMessage {

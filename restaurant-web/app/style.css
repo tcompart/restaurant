@@ -91,3 +91,93 @@ button:disabled {
   opacity: 1;
   cursor: not-allowed;
 }
+
+button.secondary {
+  color: #285d38;
+  background: #e6ede7;
+  border: 1px solid #285d38;
+}
+
+button.link-button {
+  width: auto;
+  padding: 0;
+  color: #285d38;
+  background: none;
+  text-decoration: underline;
+}
+
+fieldset.methods {
+  margin: 0 0 0.75rem;
+}
+
+label.choice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 400;
+}
+
+input[type="radio"] {
+  width: auto;
+  margin: 0;
+}
+
+.sms-send {
+  margin-bottom: 0.75rem;
+}
+
+.status-list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  max-width: 36rem;
+}
+
+.status-list dt {
+  font-weight: 600;
+}
+
+.status-list dd {
+  margin: 0;
+}
+
+.backup-codes ul {
+  columns: 2;
+  font-family: ui-monospace, monospace;
+}
+
+.security section {
+  margin-top: 2rem;
+}
+
+.totp-setup > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.totp-manual {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 36rem;
+}
+
+.totp-secret {
+  flex: 1 1 16rem;
+  padding: 0.75rem;
+  background: #e6ede7;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  letter-spacing: 0.05em;
+  user-select: all;
+}
+
+.totp-manual button {
+  width: auto;
+}
+
+.totp-copy-status:has(output:empty) {
+  display: none;
+}

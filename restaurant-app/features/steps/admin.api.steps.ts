@@ -9,7 +9,7 @@ import {
     getAdminSetupStore,
     getSecurityCodec
 } from "../../src/bootstrap/service-injection";
-import {createAuthPrismaClient} from "../../src/prisma/client";
+import {createAuthPrismaClient, createPrismaClient} from "../../src/prisma/client";
 import {ManagedUser, UserRole} from "../../src/auth/user";
 
 const TEST_JWT_SECRET = "bdd-test-jwt-secret-with-at-least-32-bytes";
@@ -90,7 +90,24 @@ After({tags: "@admin-api"}, async function (this: World) {
 });
 
 Given("no admin exists in the auth database", async function (this: World) {
-    await state(this).authPrisma.user.deleteMany();
+    const {authPrisma} = state(this);
+    const users = await authPrisma.user.findMany({select: {id: true}});
+    const userIds = users.map(user => user.id);
+    const prisma = createPrismaClient();
+    try {
+        // Remove only the reservations of the users deleted below, together with their dependent rows.
+        const reservation = {userId: {in: userIds}};
+        await prisma.$transaction([
+            prisma.reservationTaskTable.deleteMany({where: {task: {reservation}}}),
+            prisma.reservationTask.deleteMany({where: {reservation}}),
+            prisma.reservationTable.deleteMany({where: {reservation}}),
+            prisma.reservation.deleteMany({where: reservation})
+        ]);
+    } finally {
+        await prisma.$disconnect();
+    }
+    // Verification tokens and backup codes are deleted by cascade with their users.
+    await authPrisma.user.deleteMany({where: {id: {in: userIds}}});
 });
 
 Given("a verified user {string} with email {string} exists", async function (this: World, name: string, email: string) {

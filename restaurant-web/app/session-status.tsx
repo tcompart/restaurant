@@ -48,6 +48,7 @@ export default function SessionStatus() {
     <div>
       {message && <p><output>{message}</output></p>}
       {isAdmin && <p><Link href="/admin/">Admin-Bereich</Link></p>}
+      {authenticated && <p><Link href="/sicherheit/">Sicherheitseinstellungen</Link></p>}
       {authenticated && <button className="logout" type="button" onClick={logout}>Abmelden</button>}
     </div>
   );

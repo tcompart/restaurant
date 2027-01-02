@@ -12,6 +12,8 @@ export interface User {
     is_verified: boolean;
     is_email_verified: boolean;
     is_phone_verified: boolean;
+    totpSecret: string | null;
+    totpPendingSecret: string | null;
 }
 
 export type NewPendingUser = Pick<User, "name" | "emailEnc" | "emailHash">;

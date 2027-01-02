@@ -4,7 +4,7 @@ import {useState, type SubmitEvent} from "react";
 import {AuthRequestError, errorMessage, requestPasswordReset} from "../../lib/auth";
 import {textField} from "../../lib/form-data";
 
-export default function PasswordResetRequestForm() {
+export default function ResetForm() {
   const [error, setError] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);

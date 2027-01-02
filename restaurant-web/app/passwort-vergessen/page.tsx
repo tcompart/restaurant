@@ -1,6 +1,6 @@
 import type {Metadata} from "next";
 import Link from "next/link";
-import PasswordResetRequestForm from "./password-reset-request-form";
+import ResetForm from "./reset-form.tsx";
 
 export const metadata: Metadata = {
   title: "Passwort vergessen | Restaurant",
@@ -16,7 +16,7 @@ export default function ForgottenPasswordPage() {
         Gib die E-Mail-Adresse deines Kontos ein. Wir schicken dir einen Link,
         mit dem du ein neues Passwort festlegst.
       </p>
-      <PasswordResetRequestForm />
+      <ResetForm />
       <p><Link href="/anmeldung/">Zur Anmeldung</Link></p>
       <Link href="/">Zurück zum Raumplan</Link>
     </main>

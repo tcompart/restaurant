@@ -13,6 +13,33 @@ ist, und legt damit auf `/passwort-zuruecksetzen/` ein neues Passwort fest. Die
 Seite antwortet für unbekannte Adressen genauso, damit nicht erkennbar ist, ob
 ein Konto besteht.
 
+Das Backend prüft die bei der Registrierung angegebene Telefonnummer und speichert
+sie im internationalen E.164-Format; Nummern ohne Ländervorwahl gelten als deutsche
+Nummern. Nach der Registrierung verlinkt `/verifizierung/` auf
+`/telefon-bestaetigen/`. Dort können angemeldete Nutzer ihre Telefonnummer optional
+mit einem sechsstelligen Code per SMS bestätigen. Der Code ist zehn Minuten gültig.
+
+Die Zwei-Faktor-Authentifizierung ist optional. SMS ist der Standard, sobald die
+Telefonnummer bestätigt ist; eine Authenticator-App (TOTP) kann zusätzlich oder
+stattdessen verwendet werden. Für den Notfall gibt es zehn einmal verwendbare
+Backup-Codes, die nur einmal angezeigt werden.
+
+* `/anmeldung/`: Hat das Konto einen zweiten Faktor, folgt nach E-Mail und Passwort
+  ein zweiter Schritt mit SMS, Authenticator-App oder Backup-Code.
+* `/passwort-zuruecksetzen/`: Nach Eingabe des neuen Passworts wird bei Bedarf
+  ebenfalls der zweite Faktor abgefragt. Erst nach erfolgreicher Bestätigung wird
+  das Passwort geändert.
+* `/sicherheit/`: Über den Anmeldestatus erreichbar. Die Seite zeigt die aktiven
+  Faktoren, richtet die Authenticator-App ein, erzeugt neue Backup-Codes und
+  entfernt die Authenticator-App. Für die Einrichtung zeigt sie einen im Browser
+  erzeugten QR-Code (`qrcode.react`) und darunter den Schlüssel zur manuellen
+  Eingabe mit Kopierfunktion. Die App ist aktiv, sobald ein erster Code bestätigt
+  wurde.
+
+Bei einer begrenzten Anzahl von SMS-Anfragen zeigt die Oberfläche, wie lange bis
+zum nächsten Versuch gewartet werden muss. Lokal werden SMS ohne konfigurierten
+`SEVEN_IO_API_KEY` in die Konsole des Backends geschrieben.
+
 Der Anmeldungstoken wird im `sessionStorage` der Browser-Registerkarte
 gespeichert und beim Besuch der Startseite vom Backend geprüft. Er ist für
 JavaScript auf derselben Origin zugänglich; XSS-Schutz ist deshalb wichtig.
@@ -36,7 +63,8 @@ derselbe Backend-Prozess läuft, da er Benutzer und Token im Speicher hält.
 Für den statischen Produktions-Build muss `/auth` über einen Reverse Proxy auf
 das Backend zeigen, oder `NEXT_PUBLIC_API_BASE_URL` beim Build auf eine
 HTTPS-Backend-URL gesetzt werden. Im letzteren Fall muss das Backend oder der
-Proxy CORS für die Frontend-Origin erlauben. Die öffentliche URL wird beim Build
+Proxy CORS für die Frontend-Origin erlauben. Das Backend erlaubt dabei unter
+anderem `DELETE` und gibt den Header `Retry-After` für das Frontend frei. Die öffentliche URL wird beim Build
 eingebettet. Für das geplante Deployment ist
 `NEXT_PUBLIC_API_BASE_URL=https://api.nicoco.de` beim Build zu setzen; das
 Backend erlaubt in `PROD` die Origin `https://app.nicoco.de`.

@@ -50,6 +50,12 @@ export default function VerificationForm() {
           ? "Dein Konto wurde bestätigt, aber die Anmeldung konnte nicht gespeichert werden. Bitte überprüfe deine Browser-Einstellungen und melde dich erneut an."
           : "Dein Konto wurde bestätigt und du bist angemeldet."}</output>{" "}
         <Link href="/">Zum Raumplan</Link>
+        {!sessionError && (
+          <>
+            {" "}
+            <Link href="/telefon-bestaetigen/">Telefonnummer bestätigen (optional)</Link>
+          </>
+        )}
       </p>
     );
   }

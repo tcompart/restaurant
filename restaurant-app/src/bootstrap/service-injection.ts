@@ -14,8 +14,11 @@ import {createAuthPrismaClient, createPrismaClient} from "../prisma/client";
 import {Configuration, Default} from "../configuration/configuration";
 import {createMailerSendNotifier} from "../auth/notifier/mailsender.notifier";
 import {createMailpitNotifier} from "../auth/notifier/mailpit.notifier";
+import {createSevenIoSmsNotifier} from "../auth/notifier/seven.sms.notifier";
+import {createLocalSmsNotifier} from "../auth/notifier/local.sms.notifier";
+import {SmsNotifier} from "../auth/notifier/notifier.types";
 import type {VerificationDelivery} from "../auth/auth.service";
-import {VerificationDeliveryUnavailableError} from "../auth/auth.errors";
+import {SmsDeliveryUnavailableError, VerificationDeliveryUnavailableError} from "../auth/auth.errors";
 
 const reservationRepository = new InMemoryReservationRepository()
 const inMemoryEventStore = new InMemoryEventStore();
@@ -166,4 +169,19 @@ let configuration: Configuration | undefined;
 export function getConfiguration(): Configuration {
     configuration ??= new Default();
     return configuration;
+}
+
+let localSmsNotifier: SmsNotifier | undefined;
+
+export function getSmsNotifier(): SmsNotifier {
+    const apiKey = process.env.SEVEN_IO_API_KEY?.trim();
+    if (apiKey) {
+        const sender = process.env.SEVEN_IO_SENDER?.trim();
+        return createSevenIoSmsNotifier({apiKey, ...(sender ? {sender} : {})});
+    }
+    if (isProduction()) {
+        throw new SmsDeliveryUnavailableError();
+    }
+    localSmsNotifier ??= createLocalSmsNotifier();
+    return localSmsNotifier;
 }

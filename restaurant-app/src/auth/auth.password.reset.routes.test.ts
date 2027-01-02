@@ -52,7 +52,7 @@ describe("password reset routes", () => {
     async function verifiedUser(email: string, password: string) {
         await request(app).post("/auth/register").send({name: "Alex", email});
         await request(app).post("/auth/verify").send({
-            verificationToken: tokenOf(messages.at(-1)), phone: "+15551234567", password
+            verificationToken: tokenOf(messages.at(-1)), phone: "+491701234567", password
         });
         messages.length = 0;
     }
@@ -118,7 +118,7 @@ describe("password reset routes", () => {
             const registration = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body));
             await controller.completeRegistration({
                 verificationToken: tokenOf(registration),
-                phone: "+15551234567",
+                phone: "+491701234567",
                 password: "Old-password-123"
             });
 

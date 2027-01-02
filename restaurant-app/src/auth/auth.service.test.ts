@@ -52,7 +52,7 @@ describe("AuthService", () => {
         const pending = await register();
         const result = await service.completeRegistration({
             verificationToken: pending.verificationToken,
-            phone: "+1 (555) 123-4567",
+            phone: "+49 170 1234567",
             password: "A-secure-test-password"
         });
         return {pending, result};
@@ -122,7 +122,7 @@ describe("AuthService", () => {
 
         const completed = await service.completeRegistration({
             verificationToken: pending.verificationToken,
-            phone: "+1 (555) 123-4567",
+            phone: "+49 170 1234567",
             password: "A-secure-test-password"
         });
         const storedUser = await repository.findByEmailHashes(codec.emailHashCandidates(registration.email));
@@ -133,7 +133,7 @@ describe("AuthService", () => {
         expect(storedUser?.is_email_verified).toBe(true);
         expect(storedUser?.is_phone_verified).toBe(false);
         expect(storedUser?.phoneEnc).toMatch(/^v1:test:/);
-        expect(storedUser?.phoneHash).toBe(codec.phoneHash("+1 (555) 123-4567"));
+        expect(storedUser?.phoneHash).toBe(codec.phoneHash("+491701234567"));
         expect(storedUser?.passwordHash).toMatch(/^v1:test:argon2id:/);
         expect(decoded).toMatchObject({sub: pending.user.id, roles: ["USER"]});
         if (typeof decoded === "string" || !decoded || typeof decoded.exp !== "number" || typeof decoded.iat !== "number") {
@@ -151,7 +151,7 @@ describe("AuthService", () => {
         const pending = await register();
         const completion = {
             verificationToken: pending.verificationToken,
-            phone: "+1 (555) 123-4567",
+            phone: "+49 170 1234567",
             password: "A-secure-test-password"
         };
         await service.completeRegistration(completion);
@@ -168,13 +168,13 @@ describe("AuthService", () => {
 
         await expect(service.completeRegistration({
             verificationToken: secondRegistration.verificationToken,
-            phone: "+1 (555) 123-4567",
+            phone: "+49 170 1234567",
             password: "A-secure-test-password"
         })).rejects.toBeInstanceOf(AccountAlreadyExistsError);
 
         await expect(service.completeRegistration({
             verificationToken: secondRegistration.verificationToken,
-            phone: "+1 (555) 765-4321",
+            phone: "+49 171 7654321",
             password: "A-secure-test-password"
         })).resolves.toMatchObject({user: {name: "Jordan Example"}});
     });
@@ -183,7 +183,7 @@ describe("AuthService", () => {
         const pending = await register();
         const completion = {
             verificationToken: pending.verificationToken,
-            phone: "+1 (555) 123-4567",
+            phone: "+49 170 1234567",
             password: "A-secure-test-password"
         };
         const results = await Promise.allSettled([
@@ -214,7 +214,7 @@ describe("AuthService", () => {
 
         await expect(service.completeRegistration({
             verificationToken: actionToken.rawToken,
-            phone: "+15551234567",
+            phone: "+491701234567",
             password: "A-secure-test-password"
         })).rejects.toBeInstanceOf(InvalidTokenError);
     });
@@ -225,7 +225,7 @@ describe("AuthService", () => {
             .rejects.toBeInstanceOf(InvalidCredentialsError);
         await expect(service.completeRegistration({
             verificationToken: "invalid-token",
-            phone: "+15551234567",
+            phone: "+491701234567",
             password: "password"
         })).rejects.toBeInstanceOf(InvalidTokenError);
         await expect(service.completeRegistration({

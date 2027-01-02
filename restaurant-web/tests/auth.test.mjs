@@ -61,7 +61,7 @@ test("requests a password reset and sets the new password using the backend cont
       : new Response(null, {status: 204});
   };
   assert.equal(await requestPasswordReset("alex@example.com"), undefined);
-  assert.equal(await resetPassword("reset-code", "new-password"), undefined);
+  assert.deepEqual(await resetPassword("reset-code", "new-password"), {twoFactorRequired: false});
   assert.match(calls[0].url, /\/auth\/password-reset$/);
   assert.equal(calls[0].options.method, "POST");
   assert.deepEqual(JSON.parse(calls[0].options.body), {email: "alex@example.com"});

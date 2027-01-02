@@ -92,3 +92,16 @@ test("the configured API URL is embedded in the exported frontend", {
   ));
   assert.ok(contents.some(content => content.includes(process.env.NEXT_PUBLIC_API_BASE_URL)));
 });
+
+test("the phone verification page is exported", async () => {
+  const html = await readFile(new URL("../out/telefon-bestaetigen/index.html", import.meta.url), "utf8");
+
+  assert.match(html, /<h1>Telefonnummer bestätigen<\/h1>/);
+  assert.match(html, /Wird geladen/);
+});
+
+test("the security settings page is exported", async () => {
+  const html = await readFile(new URL("../out/sicherheit/index.html", import.meta.url), "utf8");
+
+  assert.match(html, /<h1>Sicherheit<\/h1>/);
+});

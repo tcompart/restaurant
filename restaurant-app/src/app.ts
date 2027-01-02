@@ -20,7 +20,19 @@ import {
   registerRoute,
   requestPasswordResetRoute,
   updateUserRolesRoute,
-  verifyTokenRoute
+  verifyTokenRoute,
+  requestPhoneVerificationRoute,
+  confirmPhoneVerificationRoute,
+  twoFactorStatusRoute,
+  startTotpSetupRoute,
+  confirmTotpSetupRoute,
+  requestTwoFactorSmsCodeRoute,
+  disableTwoFactorRoute,
+  regenerateBackupCodesRoute,
+  requestLoginSmsCodeRoute,
+  completeLoginTwoFactorRoute,
+  requestPasswordResetSmsCodeRoute,
+  resetPasswordWithTwoFactorRoute
 } from "./auth/auth.routes";
 import {bootstrapAdminSetup} from "./auth/admin.setup";
 import TableInitializationService from "./table/table.initialization.service";
@@ -85,6 +97,18 @@ app.post('/auth/login', loginRoute());
 app.get('/auth/verify', verifyTokenRoute());
 app.post('/auth/password-reset', requestPasswordResetRoute());
 app.post('/auth/password-reset/confirm', confirmPasswordResetRoute());
+app.post('/auth/password-reset/2fa/sms', requestPasswordResetSmsCodeRoute());
+app.post('/auth/password-reset/confirm/2fa', resetPasswordWithTwoFactorRoute());
+app.post('/auth/login/2fa/sms', requestLoginSmsCodeRoute());
+app.post('/auth/login/2fa', completeLoginTwoFactorRoute());
+app.post('/auth/phone/verification', authenticate(), requestPhoneVerificationRoute());
+app.post('/auth/phone/verification/confirm', authenticate(), confirmPhoneVerificationRoute());
+app.get('/auth/2fa', authenticate(), twoFactorStatusRoute());
+app.post('/auth/2fa/totp/setup', authenticate(), startTotpSetupRoute());
+app.post('/auth/2fa/totp/confirm', authenticate(), confirmTotpSetupRoute());
+app.post('/auth/2fa/sms/code', authenticate(), requestTwoFactorSmsCodeRoute());
+app.delete('/auth/2fa', authenticate(), disableTwoFactorRoute());
+app.post('/auth/2fa/backup-codes', authenticate(), regenerateBackupCodesRoute());
 app.post('/auth/admin/setup/register', registerInitialAdminRoute());
 app.post('/auth/admin/setup/promote', promoteInitialAdminRoute());
 app.get('/admin/users', authenticate(), requireRole('ADMIN'), listUsersRoute());
